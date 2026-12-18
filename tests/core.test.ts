@@ -1,0 +1,90 @@
+import { expect, test } from "bun:test";
+import { startCore } from "@windline/core";
+import type { PluginContext, PluginDefinition, SettingsSnapshot, ToolResult, ToolSpec } from "@windline/sdk";
+import { mkdir, mkdtempDisposable, symlink, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+
+test("Core routes all seven tools and persists live limits in a disposable Windline home", async () => {
+  await using temp = await mkdtempDisposable(join(import.meta.dir, "core-"));
+  const home = temp.path;
+  const workspaceDir = join(home, "project");
+  const name = "windline-files";
+  const fixture = join(home, "plugins", "test-client");
+  await mkdir(workspaceDir);
+  await mkdir(fixture, { recursive: true });
+  await symlink(resolve(import.meta.dir, ".."), join(home, "plugins", name), "dir");
+  await writeFile(join(home, "config.toml"), "[windline-files]\nmaxOutputBytes = 1024\n");
+  await writeFile(join(fixture, "windline.json"), JSON.stringify({
+    name: "test-client", entry: "index.js", require: ["tools@1", "settings@1"],
+  }));
+  let ctx!: PluginContext;
+  const entry = join(fixture, "index.js");
+  await writeFile(entry, "export default {};");
+  Object.assign((await import(entry)).default, {
+    init(context) { ctx = context; },
+  } satisfies PluginDefinition);
+
+  for (const restart of [false, true]) {
+    const core = await startCore({ home, log() {} });
+    try {
+      expect(core.rejected).toEqual([]);
+      expect(ctx.scopes.providers("settings@1")).toContain(name);
+      const call = (method: string, ...args: unknown[]) => ctx.scopes.call("tools@1", name, method, ...args);
+      const invoke = async (name: string, input: unknown) => {
+        const result = await call("invokeTool", { callId: crypto.randomUUID(), workspaceDir, name, input }) as ToolResult;
+        const first = result.content[0];
+        if (first?.type !== "text" || result.isError) throw new Error(JSON.stringify(result));
+        return first.text;
+      };
+      if (restart) {
+        expect(await invoke("read", { path: "a.txt" })).toContain("truncated");
+        continue;
+      }
+      const specs = await call("listTools") as ToolSpec[];
+      expect(specs.map(t => t.name)).toEqual(["read", "list", "glob", "search", "write", "edit", "apply_patch"]);
+      expect(specs.every(t => t.provider === name && t.tags?.includes("files"))).toBe(true);
+      expect(specs.filter(t => !t.deferred).map(t => t.name)).toEqual(["read", "search", "edit"]);
+      expect(await call("listTools", { tags: ["patch"] })).toEqual([specs[6]]);
+      expect(await call("getTool", "read")).toEqual(specs[0]);
+      const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+      await writeFile(join(workspaceDir, "image.png"), Buffer.from(data, "base64"));
+      expect(await call("invokeTool", {
+        name: "read", callId: "image", workspaceDir, input: { path: "image.png" },
+      })).toEqual({ content: [{ type: "image", mimeType: "image/png", data }] });
+      const path = "a.txt";
+      expect(await invoke("write", { path, content: "hello\n" })).toContain("Added");
+      expect(await invoke("edit", { path, oldText: "hello", newText: "world" })).toContain("+world");
+      expect(await invoke("read", { path })).toBe("1\tworld");
+      expect(await invoke("list", {})).toContain(path);
+      expect(await invoke("glob", { pattern: "**/*.txt" })).toContain(path);
+      expect(await invoke("search", { pattern: "world" })).toContain(path);
+      expect(await invoke("apply_patch", {
+        patch: "*** Begin Patch\n*** Update File: a.txt\n@@\n-world\n+" + "x".repeat(500) + "\n*** End Patch",
+      })).toContain("-world");
+      expect(await invoke("read", { path })).not.toContain("truncated");
+
+      const user = core.permissions.createUser("tester");
+      for (const permission of ["read", "write"]) {
+        core.permissions.grantUserPermission(user.id, "settings.providers." + name + "." + permission);
+      }
+      const { token } = core.tokens.mint({ userId: user.id });
+      const { delegation } = core.tokens.signDelegation({ token, plugin: name });
+      const settings = async (method: string, payload = {}) => {
+        const result = await ctx.scopes.call("settings@1", name, method, { ...payload, delegation }) as
+          { ok: boolean; snapshot: SettingsSnapshot };
+        if (!result.ok) throw new Error(JSON.stringify(result));
+        const { sessionId, revision } = result.snapshot;
+        return { sessionId, revision };
+      };
+      const opened = await settings("open");
+      const changed = await settings("change", {
+        ...opened, mode: "live", inputId: "maxOutputBytes", op: "set", value: 256,
+      });
+      await settings("save", changed);
+      expect(await invoke("read", { path })).toContain("truncated");
+    } finally {
+      await core.stop();
+      expect(core.unloadErrors).toEqual([]);
+    }
+  }
+}, 15000);
