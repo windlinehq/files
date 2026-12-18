@@ -1,0 +1,19 @@
+{
+  "name": "windline-files",
+  "shortname": "files",
+  "entry": "src/index.ts",
+  "provides": ["tools@1", "settings@1"],
+  "permissions": [
+    "settings.providers.windline-files.read",
+    "settings.providers.windline-files.write"
+  ],
+  "config": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "maxOutputBytes": { "type": "integer", "minimum": 256, "maximum": 1048576 },
+      "maxFileBytes": { "type": "integer", "minimum": 1024, "maximum": 8388608 }
+    },
+    "additionalProperties": false
+  }
+}
