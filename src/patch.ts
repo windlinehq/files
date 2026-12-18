@@ -15,10 +15,13 @@ type Hunk = {
 type TextLine = { value: string; ending: string };
 
 const MAX_MATCH_WORK = 25_000_000;
+// Bound row allocations even when a small file consists almost entirely of newlines.
+const MAX_LINES = 200_000;
 
 function patchLines(patch: string): string[] {
-  const lines = patch.split("\n");
+  const lines = patch.split("\n", MAX_LINES + 2);
   if (patch.endsWith("\n")) lines.pop();
+  if (lines.length > MAX_LINES) throw new Error("Patch exceeds 200,000 lines.");
   return lines.map(line => line.endsWith("\r") ? line.slice(0, -1) : line);
 }
 
@@ -33,7 +36,7 @@ function readFileHeader(line: string): { kind: "add" | "update" | "delete"; path
     const prefix = `*** ${kind[0].toUpperCase()}${kind.slice(1)} File: `;
     if (line.startsWith(prefix)) {
       const path = line.slice(prefix.length);
-      if (!path) throw new Error("Patch file path cannot be empty.");
+      if (!path.trim() || path.length > 4096) throw new Error("Invalid patch file path.");
       return { kind, path };
     }
   }
@@ -76,6 +79,7 @@ function readTextLines(text: string): TextLine[] {
   let start = 0;
   for (let index = 0; index < text.length; index++) {
     if (text[index] !== "\n") continue;
+    if (lines.length === MAX_LINES) throw new Error("Patch target exceeds 200,000 lines.");
     const hadCarriageReturn = index > start && text[index - 1] === "\r";
     lines.push({
       value: text.slice(start, hadCarriageReturn ? index - 1 : index),
@@ -83,7 +87,10 @@ function readTextLines(text: string): TextLine[] {
     });
     start = index + 1;
   }
-  if (start < text.length) lines.push({ value: text.slice(start), ending: "" });
+  if (start < text.length) {
+    if (lines.length === MAX_LINES) throw new Error("Patch target exceeds 200,000 lines.");
+    lines.push({ value: text.slice(start), ending: "" });
+  }
   return lines;
 }
 
@@ -194,7 +201,7 @@ export function parsePatch(patch: string): PatchChange[] {
         if (!line.startsWith("+")) throw new Error(`Malformed add file line: ${line}`);
         content.push(line.slice(1));
       }
-      changes.push({ kind: "add", path: header.path, content: content.join(patchEnding) });
+      changes.push({ kind: "add", path: header.path, content: content.length ? content.join(patchEnding) + patchEnding : "" });
       continue;
     }
 

@@ -14,7 +14,7 @@ test("parses add, update, and delete file changes", () => {
 *** Delete File: gone.txt
 *** End Patch`);
 
-  expect(changes[0]).toEqual({ kind: "add", path: "new.txt", content: "one\ntwo" });
+  expect(changes[0]).toEqual({ kind: "add", path: "new.txt", content: "one\ntwo\n" });
   expect(changes[1].kind).toBe("update");
   if (changes[1].kind === "update") {
     expect(changes[1].path).toBe("existing.txt");
@@ -25,7 +25,7 @@ test("parses add, update, and delete file changes", () => {
 
 test("preserves explicit added trailing newline and CRLF patch endings", () => {
   const changes = parsePatch("*** Begin Patch\r\n*** Add File: file.txt\r\n+one\r\n+\r\n*** End Patch\r\n");
-  expect(changes).toEqual([{ kind: "add", path: "file.txt", content: "one\r\n" }]);
+  expect(changes).toEqual([{ kind: "add", path: "file.txt", content: "one\r\n\r\n" }]);
 });
 
 test("matches exact hunks and preserves CRLF and the original final newline", () => {
@@ -98,4 +98,11 @@ test("rejects malformed envelopes, sections, and hunks", () => {
   ]) {
     expect(() => parsePatch(patch)).toThrow();
   }
+});
+
+test("caps line allocations even on short blank lines", () => {
+  expect(() => parsePatch("\n".repeat(200_001))).toThrow("200,000 lines");
+  const [change] = parsePatch("*** Begin Patch\n*** Update File: a\n@@\n-a\n+b\n*** End Patch");
+  if (change.kind !== "update") throw new Error("Expected update");
+  expect(() => change.apply("\n".repeat(200_001))).toThrow("200,000 lines");
 });
