@@ -1,5 +1,5 @@
 import { createTwoFilesPatch } from "diff";
-import { chmod, link, lstat, mkdir, rename, unlink, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, open, rename, unlink } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { parsePatch, type PatchChange } from "./patch";
 import { bounded, decodeText, readBytes, resolvePath, type FileContext } from "./workspace";
@@ -97,9 +97,14 @@ export async function changeFiles(input: Change | string, ctx: FileContext) {
       await resolvePath(ctx.root, plan.path);
       await mkdir(dirname(plan.path), { recursive: true });
       const temp = join(dirname(plan.path), ".windline-" + crypto.randomUUID());
+      const file = await open(temp, "wx", 0o600);
       plan.temp = temp;
-      await writeFile(temp, plan.after, { flag: "wx", mode: 0o600 });
-      if (plan.mode !== undefined) await chmod(temp, plan.mode);
+      try {
+        await file.writeFile(plan.after);
+        if (plan.mode !== undefined) await file.chmod(plan.mode);
+      } finally {
+        await file.close();
+      }
     }
     for (const plan of plans) {
       await resolvePath(ctx.root, plan.path);
@@ -112,7 +117,10 @@ export async function changeFiles(input: Change | string, ctx: FileContext) {
       ctx.signal.throwIfAborted();
       if (plan.before === undefined) await link(plan.temp!, plan.path);
       else if (plan.after === undefined) await unlink(plan.path);
-      else await rename(plan.temp!, plan.path);
+      else {
+        await rename(plan.temp!, plan.path);
+        plan.temp = undefined;
+      }
       applied.push(plan.local);
     }
     return report;

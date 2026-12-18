@@ -32,7 +32,7 @@ test("new and existing paths must stay below the root without crossing links", a
   await using dir = await mkdtempDisposable(join(import.meta.dir, "paths-"));
   await symlink("..", join(dir.path, "parent"));
   await symlink("missing", join(dir.path, "dangling"));
-  for (const path of ["../sibling", dir.path + "-suffix", "parent/child", "dangling"]) {
+  for (const path of ["../sibling", dir.path + "-suffix", "parent/child", "dangling", "bad-\ud800"]) {
     await expect(resolvePath(dir.path, path)).rejects.toThrow();
   }
   expect(await resolvePath(dir.path, "new/child")).toBe(join(dir.path, "new/child"));

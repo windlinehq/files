@@ -18,7 +18,7 @@ export async function workspaceRoot(workspaceDir: string) {
 
 // Check every existing component, including dangling links and ancestors of new files.
 export async function resolvePath(root: string, path: string): Promise<string> {
-  if (!path || path.includes("\0")) throw new Error("Invalid file path.");
+  if (!path || !path.isWellFormed() || path.includes("\0")) throw new Error("Invalid file path.");
   const target = resolve(root, path);
   const local = relative(root, target);
   if (isAbsolute(local) || local === ".." || local.startsWith(".." + sep)) {
