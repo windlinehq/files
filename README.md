@@ -1,0 +1,72 @@
+# @windline/files
+
+Windline Files provides `tools@1` and `settings@1` for working with local project files. It uses the published `@windline/sdk` 0.2.0.
+
+## Install
+
+From this checkout with Bun and a sibling Core checkout, run the following commands to install a copy in your Windline home.
+
+```sh
+bun ../core/bin/windline.ts plugin install --local "$PWD" --copy
+bun ../core/bin/windline.ts config validate
+```
+
+Use a project session. Agent supplies its absolute `workspaceDir` on the invocation. Direct callers must supply that field alongside `name`, `callId` and `input`. Relative paths start at the project root. Absolute paths must be inside the canonical root. Files rejects symbolic links below the root and refuses to modify Git metadata under `.git`.
+
+Install only with trusted plugins and workspaces. Agent handles tool approvals. Files adds no file permission nodes. A direct caller can choose a workspace, and another process can change paths between checks. Use OS isolation for untrusted work. File contents and diffs may appear in the session transcript.
+
+## Tools
+
+| Tool | Input and behavior |
+| --- | --- |
+| `read` | `path`, optional inclusive `startLine` and `endLine` starting at 1. Returns numbered UTF-8 text, up to 2,000 lines by default. PNG, JPEG, GIF and WebP signatures return a base64 image part without line ranges. |
+| `list` | Lists immediate entries with type and file size. |
+| `glob` | Finds files matching a Bun glob in `pattern`, such as `**/*.ts`. |
+| `search` | Searches for a single line of literal text in `pattern`. Optional `glob` restricts files. Set `caseSensitive` to false to ignore case. Returns paths, line numbers and excerpts. |
+| `write` | Creates a UTF-8 file at `path` with `content` and creates missing parents. Replacing an existing text file requires `overwrite: true`. |
+| `edit` | Replaces one exact, unique occurrence of `oldText` at `path` with `newText`. Include whitespace and original line endings. An empty replacement removes the match. |
+| `apply_patch` | Accepts a `patch` string with add, update and delete sections. See the example below. |
+
+Agent can show `read`, `search` and `edit` immediately. Discover the other four with `tool_search`, or use `tool_call` with a qualified name.
+
+```json
+{"name":"windline-files/glob","arguments":{"path":"src","pattern":"**/*.ts","limit":25}}
+```
+
+`list`, `glob` and `search` take an optional directory `path` (default project root), `hidden` (default false) and `limit` (default 100, maximum 1,000). Paths in results are project-relative. Glob patterns are relative to the selected directory. Recursive scans skip common dependency and build directories such as `node_modules`, `dist` and `target`. Select one explicitly with `path` to search it. Scans visit up to 20,000 entries and 2,000 directories. Search reads up to 32 MiB and skips binary, unreadable and oversized files.
+
+## Patches
+
+```text
+*** Begin Patch
+*** Update File: src/options.ts
+@@
+ export const options = {
+-  retries: 2,
++  retries: 3,
+ };
+*** Add File: changes.txt
++Allow one more retry.
+*** Delete File: obsolete.txt
+*** End Patch
+```
+
+Start each update hunk with `@@`. Prefix unchanged lines with a space, removals with `-` and additions with `+`. Each hunk must match exactly once after the preceding hunks. Updates preserve the original final newline convention. Each added file line includes a newline. Use `write` for exact control of new file endings. Renames and fuzzy matching are unsupported.
+
+Files validates every change before staging replacements. Patches can touch up to 64 distinct files, with 16 MiB of combined original and resulting content. Patches and update targets each have a 200,000-line limit. Mutations run one at a time per provider and recheck existing text before replacement or deletion. New files require a filesystem supporting hard links. Replacements preserve ordinary permission bits and break existing hard links. A multi-file patch can partially apply if publication fails or is cancelled. Check the reported paths before retrying. Created directories can remain. Successful mutations return a size summary and bounded unified diffs when practical.
+
+## Settings and runs
+
+```toml
+[windline-files]
+maxFileBytes = 2097152
+maxOutputBytes = 32768
+```
+
+These defaults apply per file (1,024 to 8,388,608 bytes) and per text result (256 to 1,048,576 bytes). The file limit applies even to line ranges and bounds image bytes before base64 encoding. Image display depends on the inference provider. Live overrides persist in plugin data. Clearing an override restores its startup value. The settings permissions are `settings.providers.windline-files.read` and `settings.providers.windline-files.write`.
+
+Cancellation and deadlines are cooperative. Calls have a 60-second cap. Files keeps metadata for active calls and the last 64 completed calls in memory, with inputs redacted and results omitted. Use unique call IDs. Other callers need `tools.runs.read` to inspect a run or `tools.runs.manage` to cancel one.
+
+## Development
+
+Install the sibling Core checkout's dependencies and build its SDK. In this repository, run `bun install --frozen-lockfile`, `bun run typecheck` and `bun test`. The Core integration test loads the plugin in a disposable home, invokes all seven tools, changes a live limit and checks it after restart.
