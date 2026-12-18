@@ -85,7 +85,16 @@ describe("discover", () => {
     await writeFile(join(root, "a.txt"), "hit\nhit\n");
 
     const entries = parseRecords(await discover("search", { pattern: "hit", limit: 1 }, ctx));
-    expect(entries).toEqual([{ path: "a.txt", line: 1, text: "hit" }]);
+    expect(entries).toEqual([{ path: "a.txt", line: 1, text: "hit" }, { truncated: true, reason: "limit" }]);
+  });
+
+  it("keeps the match visible in long lines and marks incomplete globs", async () => {
+    await writeFile(join(root, "a.txt"), "x".repeat(900) + "needle");
+    await writeFile(join(root, "b.txt"), "ordinary text");
+    const entries = parseRecords(await discover("search", { pattern: "needle" }, ctx));
+    expect(entries[0].text).toContain("needle");
+    const glob = parseRecords(await discover("glob", { pattern: "*.txt", limit: 1 }, ctx));
+    expect(glob[1]).toEqual({ truncated: true, reason: "limit" });
   });
 
   it("skips files larger than maxFileBytes", async () => {
@@ -106,6 +115,6 @@ describe("discover", () => {
   });
 });
 
-function parseRecords(result: string): Array<Record<string, string | number>> {
-  return result.split("\n").map((line) => JSON.parse(line) as Record<string, string | number>);
+function parseRecords(result: string): Array<Record<string, string | number | boolean>> {
+  return result.split("\n").map((line) => JSON.parse(line) as Record<string, string | number | boolean>);
 }

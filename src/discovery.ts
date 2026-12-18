@@ -1,6 +1,6 @@
 import { lstat, opendir } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
-import { decodeText, readBytes, resolvePath, type FileContext } from "./workspace.js";
+import { decodeText, readBytes, resolvePath, type FileContext } from "./workspace";
 
 const MAX_LIMIT = 1_000;
 const MAX_SCAN_ENTRIES = 20_000;
@@ -49,7 +49,7 @@ export async function discover(
   input: DiscoveryInput,
   ctx: FileContext,
 ): Promise<string> {
-  checkCancelled(ctx.signal);
+  ctx.signal.throwIfAborted();
   const start = await resolvePath(ctx.root, input.path || ".");
   const startStat = await lstat(start);
   if (!startStat.isDirectory()) throw new Error("Discovery path must be a directory.");
@@ -61,6 +61,7 @@ export async function discover(
   if (!pattern) throw new Error(name === "glob" ? "glob requires a pattern." : "search requires a pattern.");
 
   const fileGlob = name === "glob" ? makeGlob(pattern) : input.glob ? makeGlob(input.glob) : undefined;
+  const needle = input.caseSensitive === false ? pattern.toLowerCase() : pattern;
   const records: Array<Record<string, string | number>> = [];
   let bytesRead = 0;
   let skippedFiles = 0;
@@ -70,7 +71,7 @@ export async function discover(
 
     if (name === "glob") {
       records.push({ path: file.relativePath, sizeBytes: file.sizeBytes });
-      return records.length >= limit;
+      return records.length > limit;
     }
 
     const remainingBytes = MAX_SEARCH_BYTES - bytesRead;
@@ -88,24 +89,24 @@ export async function discover(
       bytesRead += read.bytes.byteLength;
       text = decodeText(read.bytes);
     } catch {
-      checkCancelled(ctx.signal);
+      ctx.signal.throwIfAborted();
       skippedFiles++;
       return false;
     }
 
-    const needle = input.caseSensitive === false ? pattern.toLowerCase() : pattern;
     let lineStart = 0;
     let lineNumber = 1;
     while (lineStart <= text.length) {
-      checkCancelled(ctx.signal);
+      ctx.signal.throwIfAborted();
       const newline = text.indexOf("\n", lineStart);
       const end = newline < 0 ? text.length : newline;
       let line = text.slice(lineStart, end);
       if (line.endsWith("\r")) line = line.slice(0, -1);
       const comparable = input.caseSensitive === false ? line.toLowerCase() : line;
-      if (comparable.includes(needle)) {
-        records.push({ path: file.relativePath, line: lineNumber, text: excerpt(line) });
-        if (records.length >= limit) return true;
+      const match = comparable.indexOf(needle);
+      if (match >= 0) {
+        records.push({ path: file.relativePath, line: lineNumber, text: excerpt(line, match) });
+        if (records.length > limit) return true;
       }
       if (newline < 0) break;
       lineStart = newline + 1;
@@ -114,13 +115,13 @@ export async function discover(
     return false;
   });
 
-  if (name === "glob") {
-    return formatRecords(records, scan.truncated ? { truncated: true, reason: "scan_limit" } : undefined);
+  const note: Record<string, number | string | boolean> = {};
+  if (skippedFiles) note.skippedFiles = skippedFiles;
+  if (scan.truncated || records.length > limit) {
+    note.truncated = true;
+    note.reason = scan.truncated ? "scan_limit" : "limit";
   }
-  let suffix: Record<string, string | number | boolean> | undefined;
-  if (scan.truncated) suffix = { truncated: true, reason: "scan_limit" };
-  else if (skippedFiles > 0) suffix = { skippedFiles };
-  return formatRecords(records, suffix);
+  return formatRecords(records.slice(0, limit), Object.keys(note).length ? note : undefined);
 }
 
 async function listDirectory(
@@ -134,7 +135,7 @@ async function listDirectory(
   let visited = 0;
   const handle = await opendir(directory);
   for await (const entry of handle) {
-    checkCancelled(ctx.signal);
+    ctx.signal.throwIfAborted();
     visited++;
     if (visited > MAX_SCAN_ENTRIES) {
       truncated = true;
@@ -181,7 +182,7 @@ async function scanFiles(
   let directoriesScanned = 0;
 
   while (stack.length > 0) {
-    checkCancelled(ctx.signal);
+    ctx.signal.throwIfAborted();
     const directory = stack.pop()!;
     const directoryRelative = relative(ctx.root, directory).split(sep).join("/") || ".";
     let safeDirectory: string;
@@ -203,11 +204,15 @@ async function scanFiles(
       throw error;
     }
 
+    let reachedLimit = false;
     const children: Array<{ name: string; absolutePath: string }> = [];
     for await (const entry of handle) {
-      checkCancelled(ctx.signal);
+      ctx.signal.throwIfAborted();
       entriesScanned++;
-      if (entriesScanned > MAX_SCAN_ENTRIES) return { truncated: true };
+      if (entriesScanned > MAX_SCAN_ENTRIES) {
+        reachedLimit = true;
+        break;
+      }
       if (!includeHidden && entry.name.startsWith(".")) continue;
       if (entry.isSymbolicLink()) continue;
       children.push({ name: entry.name, absolutePath: resolve(safeDirectory, entry.name) });
@@ -216,7 +221,7 @@ async function scanFiles(
 
     const nextDirectories: string[] = [];
     for (const child of children) {
-      checkCancelled(ctx.signal);
+      ctx.signal.throwIfAborted();
       const childRelative = relative(ctx.root, child.absolutePath).split(sep).join("/");
       let safeChild: string;
       try {
@@ -244,6 +249,7 @@ async function scanFiles(
       };
       if (await visit(file)) return { truncated: false };
     }
+    if (reachedLimit) return { truncated: true };
     for (let index = nextDirectories.length - 1; index >= 0; index--) stack.push(nextDirectories[index]!);
   }
   return { truncated: false };
@@ -264,9 +270,11 @@ function normalizeLimit(value: number | undefined): number {
   return Math.max(1, Math.min(MAX_LIMIT, Math.trunc(value)));
 }
 
-function excerpt(line: string): string {
+function excerpt(line: string, match: number): string {
   if (line.length <= MAX_MATCH_LINE_CHARS) return line;
-  return `${line.slice(0, MAX_MATCH_LINE_CHARS)}…`;
+  const start = Math.max(0, Math.min(match - 80, line.length - MAX_MATCH_LINE_CHARS));
+  const end = start + MAX_MATCH_LINE_CHARS;
+  return (start ? "…" : "") + line.slice(start, end) + (end < line.length ? "…" : "");
 }
 
 function formatRecords(
@@ -276,10 +284,6 @@ function formatRecords(
   const lines = entries.map((entry) => JSON.stringify(entry));
   if (note) lines.push(JSON.stringify(note));
   return lines.length > 0 ? lines.join("\n") : "No results found.";
-}
-
-function checkCancelled(signal: AbortSignal): void {
-  if (signal.aborted) throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
 }
 
 function isSkippableFilesystemError(error: unknown): boolean {
