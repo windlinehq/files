@@ -11,6 +11,7 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
+      "workspaceIsolation": { "type": "boolean" },
       "maxOutputBytes": { "type": "integer", "minimum": 256, "maximum": 1048576 },
       "maxFileBytes": { "type": "integer", "minimum": 1024, "maximum": 8388608 }
     },

@@ -6,7 +6,7 @@ import { bounded, resolvePath } from "../src/workspace";
 
 test("read numbers inclusive lines, caps UTF-8 text, and detects binary data and images", async () => {
   await using dir = await mkdtempDisposable(join(import.meta.dir, "read-"));
-  const ctx = { root: dir.path, signal: new AbortController().signal, maxOutputBytes: 256, maxFileBytes: 1024 };
+  const ctx = { root: dir.path, workspaceIsolation: true, signal: new AbortController().signal, maxOutputBytes: 256, maxFileBytes: 1024 };
   const path = "file";
   const file = join(dir.path, path);
   await writeFile(file, "a\r\nb\r\nc\r\n");
@@ -30,10 +30,11 @@ test("read numbers inclusive lines, caps UTF-8 text, and detects binary data and
 
 test("new and existing paths must stay below the root without crossing links", async () => {
   await using dir = await mkdtempDisposable(join(import.meta.dir, "paths-"));
+  const ctx = { root: dir.path, workspaceIsolation: true };
   await symlink("..", join(dir.path, "parent"));
   await symlink("missing", join(dir.path, "dangling"));
   for (const path of ["../sibling", dir.path + "-suffix", "parent/child", "dangling", "bad-\ud800"]) {
-    await expect(resolvePath(dir.path, path)).rejects.toThrow();
+    await expect(resolvePath(ctx, path)).rejects.toThrow();
   }
-  expect(await resolvePath(dir.path, "new/child")).toBe(join(dir.path, "new/child"));
+  expect(await resolvePath(ctx, "new/child")).toBe(join(dir.path, "new/child"));
 });

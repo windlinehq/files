@@ -14,6 +14,7 @@ describe("discover", () => {
     root = await realpath(tempDirectory);
     ctx = {
       root,
+      workspaceIsolation: true,
       maxOutputBytes: 16_384,
       maxFileBytes: 4_096,
       signal: new AbortController().signal,

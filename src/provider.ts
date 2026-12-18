@@ -2,7 +2,7 @@ import type { PluginContext, ToolInvocationRequest, ToolResult, ToolRunRecord, T
 import { isAbsolute } from "node:path";
 import { catalog } from "./catalog";
 import { PartialChangeError } from "./changes";
-import type { Limits } from "./settings";
+import type { FilesConfig } from "./settings";
 import { bounded, workspaceRoot } from "./workspace";
 
 function failure(errorCode: NonNullable<ToolResult["errorCode"]>, text: string, cancelled = false): ToolResult {
@@ -11,7 +11,7 @@ function failure(errorCode: NonNullable<ToolResult["errorCode"]>, text: string, 
 
 type Active = { controller: AbortController; done: Promise<void> };
 
-export function tools(context: PluginContext, settings: { current(): Limits }) {
+export function tools(context: PluginContext, settings: { current(): FilesConfig }) {
   const records = new Map<string, ToolRunRecord>();
   const active = new Map<string, Active>();
   const finished: string[] = [];
@@ -26,9 +26,11 @@ export function tools(context: PluginContext, settings: { current(): Limits }) {
     if (closed) return failure("TOOL_PROVIDER_UNLOADED", "Provider is stopping.");
     const invalid = (message: string) => failure("TOOL_INVALID_INPUT", message);
     if (!request || typeof request.callId !== "string" || !request.callId) return invalid("Missing call ID.");
-    const { name, callId, timeoutMs, workspaceDir } = request;
+    const { name, callId, timeoutMs } = request;
     const tool = catalog.get(name);
     if (!tool) return failure("TOOL_NOT_FOUND", "Unknown file tool.");
+    const config = settings.current();
+    const workspaceDir = request.workspaceDir ?? (config.workspaceIsolation === false ? process.cwd() : undefined);
     if (typeof workspaceDir !== "string" || !isAbsolute(workspaceDir)) {
       return invalid("Files requires an absolute project workspaceDir.");
     }
@@ -57,7 +59,6 @@ export function tools(context: PluginContext, settings: { current(): Limits }) {
     if (name === "read" && typeof input.startLine === "number" && typeof input.endLine === "number"
         && input.startLine > input.endLine) return invalid("endLine must be at least startLine.");
 
-    const limits = settings.current();
     const now = new Date().toISOString();
     const record: ToolRunRecord = {
       provider: context.name, toolName: name, callId, caller, ownerUserId,
@@ -80,9 +81,9 @@ export function tools(context: PluginContext, settings: { current(): Limits }) {
       signal.throwIfAborted();
       const root = await workspaceRoot(workspaceDir);
       signal.throwIfAborted();
-      const part = await tool.execute(input, { root, ...limits, signal });
+      const part = await tool.execute(input, { root, ...config, signal });
       if (!writing) signal.throwIfAborted();
-      result = { content: [typeof part === "string" ? { type: "text", text: bounded(part, limits.maxOutputBytes) } : part] };
+      result = { content: [typeof part === "string" ? { type: "text", text: bounded(part, config.maxOutputBytes) } : part] };
     } catch (error) {
       if (signal.aborted && !(error instanceof PartialChangeError)) {
         result = closed ? failure("TOOL_PROVIDER_UNLOADED", "Files stopped.", true)
@@ -90,7 +91,7 @@ export function tools(context: PluginContext, settings: { current(): Limits }) {
           : failure("TOOL_ABORTED", "File operation cancelled.", true);
       } else {
         const message = error instanceof Error ? error.message : "File operation failed.";
-        result = failure("TOOL_EXECUTION_ERROR", bounded(message, limits.maxOutputBytes));
+        result = failure("TOOL_EXECUTION_ERROR", bounded(message, config.maxOutputBytes));
       }
     } finally {
       clearTimeout(timer);

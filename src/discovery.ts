@@ -50,7 +50,7 @@ export async function discover(
   ctx: FileContext,
 ): Promise<string> {
   ctx.signal.throwIfAborted();
-  const start = await resolvePath(ctx.root, input.path || ".");
+  const start = await resolvePath(ctx, input.path || ".");
   const startStat = await lstat(start);
   if (!startStat.isDirectory()) throw new Error("Discovery path must be a directory.");
 
@@ -148,7 +148,7 @@ async function listDirectory(
     const path = relative(ctx.root, absolutePath).split(sep).join("/") || ".";
     let safePath: string;
     try {
-      safePath = await resolvePath(ctx.root, path);
+      safePath = await resolvePath(ctx, path);
     } catch {
       continue;
     }
@@ -187,7 +187,7 @@ async function scanFiles(
     const directoryRelative = relative(ctx.root, directory).split(sep).join("/") || ".";
     let safeDirectory: string;
     try {
-      safeDirectory = await resolvePath(ctx.root, directoryRelative);
+      safeDirectory = await resolvePath(ctx, directoryRelative);
     } catch {
       continue;
     }
@@ -225,7 +225,7 @@ async function scanFiles(
       const childRelative = relative(ctx.root, child.absolutePath).split(sep).join("/");
       let safeChild: string;
       try {
-        safeChild = await resolvePath(ctx.root, childRelative);
+        safeChild = await resolvePath(ctx, childRelative);
       } catch {
         continue;
       }

@@ -7,7 +7,7 @@ import type { FileContext } from "./workspace";
 
 const ajv = new Ajv2020({ ownProperties: true });
 const path = { type: "string", minLength: 1, maxLength: 4096, pattern: "^[^\\u0000]+$",
-  description: "Path within the project workspace. Relative paths start at the workspace root." };
+  description: "Absolute or relative path. Relative paths start at the project root, or the working directory without a project. Workspace isolation restricts access to the project when enabled." };
 const line = { type: "integer", minimum: 1, maximum: 100000000 };
 const text = { type: "string", maxLength: 8388608, pattern: "^[^\\u0000]*$" };
 const glob = { type: "string", minLength: 1, maxLength: 1024, description: "Glob relative to the search directory, e.g. **/*.ts." };
@@ -41,9 +41,9 @@ tool("read", "Read numbered UTF-8 lines (1-based, inclusive, default 2000 lines)
 type DiscoveryInput = Parameters<typeof discover>[1];
 tool<DiscoveryInput>("list", "List immediate directory entries. Defaults to the project root.",
   ["read", "directory"], [], discovery, (input, ctx) => discover("list", input, ctx));
-tool<DiscoveryInput>("glob", "Find project files by glob pattern, recursively from path or the project root.",
+tool<DiscoveryInput>("glob", "Find files by glob pattern, recursively from path or the project root.",
   ["read", "find"], ["pattern"], { ...discovery, pattern: glob }, (input, ctx) => discover("glob", input, ctx));
-tool<DiscoveryInput>("search", "Find literal text in project files. Returns paths, line numbers and matching lines.",
+tool<DiscoveryInput>("search", "Find literal text in files. Returns paths, line numbers and matching lines.",
   ["read", "grep", "search"], ["pattern"], { ...discovery, glob,
     pattern: { type: "string", minLength: 1, maxLength: 4096, pattern: "^[^\\r\\n\\u0000]+$" },
     caseSensitive: { type: "boolean", description: "Match case exactly (default true)." },

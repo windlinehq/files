@@ -11,7 +11,9 @@ bun ../core/bin/windline.ts plugin install --local "$PWD" --copy
 bun ../core/bin/windline.ts config validate
 ```
 
-Use a project session. Agent supplies its absolute `workspaceDir` on the invocation. Direct callers must supply that field alongside `name`, `callId` and `input`. Relative paths start at the project root. Absolute paths must be inside the canonical root. Files rejects symbolic links below the root and refuses to modify Git metadata under `.git`.
+**Workspace isolation** is on by default. All seven tools stay within the project directory. Agent supplies its absolute `workspaceDir` on the invocation. Direct callers must supply that field alongside `name`, `callId` and `input`.
+
+Turn off **Files → Workspace isolation** in Settings or set `workspaceIsolation = false` in the plugin configuration to allow reads and writes outside the project using absolute paths or `..`. This applies to all sessions on the next call. Relative paths start at the project root. With isolation off, calls without a project use Windline’s working directory. Both modes reject symbolic links and refuse to modify Git metadata under `.git`.
 
 Install only with trusted plugins and workspaces. Agent handles tool approvals. Files adds no file permission nodes. A direct caller can choose a workspace, and another process can change paths between checks. Use OS isolation for untrusted work. File contents and diffs may appear in the session transcript.
 
@@ -59,14 +61,15 @@ Files validates every change before staging replacements. Patches can touch up t
 
 ```toml
 [windline-files]
+workspaceIsolation = true
 maxFileBytes = 2097152
 maxOutputBytes = 32768
 ```
 
-These defaults apply per file (1,024 to 8,388,608 bytes) and per text result (256 to 1,048,576 bytes). The file limit applies even to line ranges and bounds image bytes before base64 encoding. Image display depends on the inference provider. Live overrides persist in plugin data. Clearing an override restores its startup value. The settings permissions are `settings.providers.windline-files.read` and `settings.providers.windline-files.write`.
+The byte limits apply per file (1,024 to 8,388,608 bytes) and per text result (256 to 1,048,576 bytes). The file limit applies even to line ranges and bounds image bytes before base64 encoding. Image display depends on the inference provider. Live overrides persist in plugin data. Clearing an override restores its startup value. The settings permissions are `settings.providers.windline-files.read` and `settings.providers.windline-files.write`.
 
 Cancellation and deadlines are cooperative. Calls have a 60-second cap. Files keeps metadata for active calls and the last 64 completed calls in memory, with inputs redacted and results omitted. Use unique call IDs. Other callers need `tools.runs.read` to inspect a run or `tools.runs.manage` to cancel one.
 
 ## Development
 
-Install the sibling Core checkout's dependencies and build its SDK. In this repository, run `bun install --frozen-lockfile`, `bun run typecheck` and `bun test`. The Core integration test loads the plugin in a disposable home, invokes all seven tools, changes a live limit and checks it after restart.
+Install the sibling Core checkout's dependencies and build its SDK. In this repository, run `bun install --frozen-lockfile`, `bun run typecheck` and `bun test`. The Core integration test loads the plugin in a disposable home, invokes all seven tools, checks workspace isolation and verifies live settings after restart.

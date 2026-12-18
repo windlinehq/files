@@ -2,8 +2,8 @@ import { createSettingsProvider, type PluginContext, type SettingsIssue, type Se
 import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-const defaults = { maxFileBytes: 2097152, maxOutputBytes: 32768 };
-export type Limits = typeof defaults;
+const defaults = { workspaceIsolation: true, maxFileBytes: 2097152, maxOutputBytes: 32768 };
+export type FilesConfig = typeof defaults;
 const fields = [
   { id: "maxFileBytes", label: "Maximum file size", min: 1024, max: 8388608 },
   { id: "maxOutputBytes", label: "Maximum text output", min: 256, max: 1048576 },
@@ -12,6 +12,10 @@ const fields = [
 function validate(patch: SettingsPatch): SettingsIssue[] {
   const issues: SettingsIssue[] = [];
   for (const [inputId, value] of Object.entries(patch)) {
+    if (inputId === "workspaceIsolation") {
+      if (value !== undefined && typeof value !== "boolean") issues.push({ inputId, message: "Expected a boolean." });
+      continue;
+    }
     const field = fields.find(f => f.id === inputId);
     if (!field) issues.push({ inputId, message: "Unknown setting." });
     else if (value !== undefined && (typeof value !== "number" || !Number.isInteger(value)
@@ -24,7 +28,7 @@ function validate(patch: SettingsPatch): SettingsIssue[] {
 
 export async function openSettings(context: PluginContext) {
   const file = join(context.dataDir, "settings.json");
-  let values: Partial<Limits> = {};
+  let values: Partial<FilesConfig> = {};
   try {
     values = JSON.parse(await readFile(file, "utf8"));
     if (!values || typeof values !== "object" || Array.isArray(values) || validate(values).length) {
@@ -36,14 +40,26 @@ export async function openSettings(context: PluginContext) {
   const startup = { ...defaults, ...context.config };
   const settings = createSettingsProvider(context, {
     title: "Files",
-    items: () => fields.map(field => ({
-      ...field, kind: "input", mode: "live", type: "number", step: 1, unit: "bytes",
-      default: startup[field.id],
-      ...(values[field.id] === undefined ? {} : { value: values[field.id] }),
-    })),
+    items: () => [
+      {
+        kind: "input", id: "workspaceIsolation", label: "Workspace isolation", type: "boolean", mode: "live",
+        description: "Restrict Files to the project directory. Turning this off allows reads and writes outside the project.",
+        default: startup.workspaceIsolation,
+        ...(values.workspaceIsolation === undefined ? {} : { value: values.workspaceIsolation }),
+      },
+      ...fields.map(field => ({
+        ...field, kind: "input", mode: "live", type: "number", step: 1, unit: "bytes",
+        default: startup[field.id],
+        ...(values[field.id] === undefined ? {} : { value: values[field.id] }),
+      } as const)),
+    ],
     validate,
     async commit(patch) {
       const next = { ...values };
+      if (Object.hasOwn(patch, "workspaceIsolation")) {
+        if (patch.workspaceIsolation === undefined) delete next.workspaceIsolation;
+        else if (typeof patch.workspaceIsolation === "boolean") next.workspaceIsolation = patch.workspaceIsolation;
+      }
       for (const { id } of fields) {
         if (!Object.hasOwn(patch, id)) continue;
         const value = patch[id];
@@ -60,5 +76,5 @@ export async function openSettings(context: PluginContext) {
       }
     },
   });
-  return { ...settings, current: (): Limits => ({ ...startup, ...values }) };
+  return { ...settings, current: (): FilesConfig => ({ ...startup, ...values }) };
 }

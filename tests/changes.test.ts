@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { changeFiles, edit } from "../src/changes";
 
 function context(root: string) {
-  return { root, maxFileBytes: 1024, maxOutputBytes: 1024, signal: new AbortController().signal };
+  return { root, workspaceIsolation: true, maxFileBytes: 1024, maxOutputBytes: 1024, signal: new AbortController().signal };
 }
 
 test("write requires explicit overwrite and edit is unique, literal and mode preserving", async () => {

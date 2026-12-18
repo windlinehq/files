@@ -1,19 +1,19 @@
 import { expect, test } from "bun:test";
 import type { PluginContext, ToolInvocationRequest } from "@windline/sdk";
 import { mkdtempDisposable, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { tools } from "../src/provider";
 
 const owner = { caller: "plugin:caller" };
 const other = { caller: "plugin:other" };
 const admin = { caller: "plugin:admin" };
-function provider() {
+function provider(workspaceIsolation = true) {
   const context = {
     name: "windline-files",
     permissions: { check: ({ principal }: { principal: string }) => ({ allowed: principal === admin.caller }) },
     tokens: { verifyDelegation: () => ({ userId: "verified" }) },
   } as unknown as PluginContext;
-  return tools(context, { current: () => ({ maxOutputBytes: 256, maxFileBytes: 1024 }) });
+  return tools(context, { current: () => ({ workspaceIsolation, maxOutputBytes: 256, maxFileBytes: 1024 }) });
 }
 
 test("schemas reject unexpected fields, invalid ranges, missing workspace and bad delegation", async () => {
@@ -80,4 +80,20 @@ test("concurrent edits serialize so a stale second edit fails", async () => {
   expect(first.isError).toBeFalsy();
   expect(second.isError).toBe(true);
   expect(await readFile(join(workspaceDir, path), "utf8")).toBe("first");
+});
+
+test("with isolation off, calls without a project resolve paths from the working directory", async () => {
+  await using temp = await mkdtempDisposable(join(import.meta.dir, "no-project-"));
+  const { scope, close } = provider(false);
+  const file = join(temp.path, "test.txt");
+  try {
+    const write = await scope.invokeTool(owner, {
+      name: "write", callId: "write", input: { path: relative(process.cwd(), file), content: "hello" },
+    });
+    expect(write.isError).toBeFalsy();
+    const read = await scope.invokeTool(owner, { name: "read", callId: "read", input: { path: file } });
+    expect(read.content).toEqual([{ type: "text", text: "1\thello" }]);
+  } finally {
+    await close();
+  }
 });

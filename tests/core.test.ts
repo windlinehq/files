@@ -4,7 +4,7 @@ import type { PluginContext, PluginDefinition, SettingsSnapshot, ToolResult, Too
 import { mkdir, mkdtempDisposable, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-test("Core routes all seven tools and persists live limits in a disposable Windline home", async () => {
+test("Core routes all seven tools and persists live settings in a disposable Windline home", async () => {
   await using temp = await mkdtempDisposable(join(import.meta.dir, "core-"));
   const home = temp.path;
   const workspaceDir = join(home, "project");
@@ -36,7 +36,33 @@ test("Core routes all seven tools and persists live limits in a disposable Windl
         if (first?.type !== "text" || result.isError) throw new Error(JSON.stringify(result));
         return first.text;
       };
+      const userId = "tester";
+      if (!restart) {
+        core.permissions.createUser(userId);
+        for (const permission of ["read", "write"]) {
+          core.permissions.grantUserPermission(userId, "settings.providers." + name + "." + permission);
+        }
+      }
+      const { token } = core.tokens.mint({ userId });
+      const { delegation } = core.tokens.signDelegation({ token, plugin: name });
+      const settings = async (method: string, payload = {}) => {
+        const result = await ctx.scopes.call("settings@1", name, method, { ...payload, delegation }) as
+          { ok: boolean; snapshot: SettingsSnapshot };
+        if (!result.ok) throw new Error(JSON.stringify(result));
+        const { sessionId, revision } = result.snapshot;
+        return { sessionId, revision };
+      };
+      const opened = await settings("open");
+      const external = "../shared";
+      const file = join(home, "shared", "file.txt");
       if (restart) {
+        expect(await invoke("read", { path: file })).toBe("1\tpatched");
+        const cleared = await settings("change", {
+          ...opened, mode: "live", inputId: "workspaceIsolation", op: "clear",
+        });
+        await settings("save", cleared);
+        await expect(invoke("read", { path: file })).rejects.toThrow("outside");
+
         expect(await invoke("read", { path: "a.txt" })).toContain("truncated");
         continue;
       }
@@ -63,22 +89,27 @@ test("Core routes all seven tools and persists live limits in a disposable Windl
       })).toContain("-world");
       expect(await invoke("read", { path })).not.toContain("truncated");
 
-      const user = core.permissions.createUser("tester");
-      for (const permission of ["read", "write"]) {
-        core.permissions.grantUserPermission(user.id, "settings.providers." + name + "." + permission);
+      await expect(invoke("write", { path: file, content: "blocked" })).rejects.toThrow("outside");
+      await expect(invoke("list", { path: ".." })).rejects.toThrow("outside");
+      const unlocked = await settings("change", {
+        ...opened, mode: "live", inputId: "workspaceIsolation", op: "set", value: false,
+      });
+      expect(await invoke("write", { path: file, content: "hello" })).toContain("Added");
+      expect(await invoke("edit", { path: external + "/file.txt", oldText: "hello", newText: "edited" })).toContain("+edited");
+      expect(await invoke("apply_patch", {
+        patch: "*** Begin Patch\n*** Update File: ../shared/file.txt\n@@\n-edited\n+patched\n*** End Patch",
+      })).toContain("+patched");
+      for (const [tool, args] of [
+        ["list", {}], ["glob", { pattern: "*.txt" }], ["search", { pattern: "patched" }],
+      ] as const) {
+        expect(await invoke(tool, { path: external, ...args })).toContain("../shared/file.txt");
       }
-      const { token } = core.tokens.mint({ userId: user.id });
-      const { delegation } = core.tokens.signDelegation({ token, plugin: name });
-      const settings = async (method: string, payload = {}) => {
-        const result = await ctx.scopes.call("settings@1", name, method, { ...payload, delegation }) as
-          { ok: boolean; snapshot: SettingsSnapshot };
-        if (!result.ok) throw new Error(JSON.stringify(result));
-        const { sessionId, revision } = result.snapshot;
-        return { sessionId, revision };
-      };
-      const opened = await settings("open");
+      await symlink("shared", join(home, "alias"));
+      await expect(invoke("read", { path: "../alias/file.txt" })).rejects.toThrow("Symbolic links");
+      await expect(invoke("write", { path: "../shared/.git/config", content: "" })).rejects.toThrow("Git metadata");
+
       const changed = await settings("change", {
-        ...opened, mode: "live", inputId: "maxOutputBytes", op: "set", value: 256,
+        ...unlocked, mode: "live", inputId: "maxOutputBytes", op: "set", value: 256,
       });
       await settings("save", changed);
       expect(await invoke("read", { path })).toContain("truncated");

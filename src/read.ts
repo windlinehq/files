@@ -12,7 +12,7 @@ export async function read(
   { path, startLine, endLine }: { path: string; startLine?: number; endLine?: number },
   ctx: FileContext,
 ): Promise<ToolResultPart> {
-  const { bytes } = await readBytes(await resolvePath(ctx.root, path), ctx);
+  const { bytes } = await readBytes(await resolvePath(ctx, path), ctx);
   const mimeType = imageType(bytes);
   if (mimeType) {
     if (startLine !== undefined || endLine !== undefined) throw new Error("Line ranges require text.");

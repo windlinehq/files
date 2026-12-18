@@ -32,9 +32,9 @@ async function prepare(changes: Change[], ctx: FileContext) {
   let bytes = 0;
   for (const change of changes) {
     ctx.signal.throwIfAborted();
-    const path = await resolvePath(ctx.root, change.path);
+    const path = await resolvePath(ctx, change.path);
     const local = relative(ctx.root, path);
-    if (!local || local.split(sep).some(part => part.toLowerCase() === ".git")) {
+    if (!local || path.split(sep).some(part => part.toLowerCase() === ".git")) {
       throw new Error("Cannot modify the workspace root or Git metadata.");
     }
     if (plans.some(p => p.path === path || p.path.startsWith(path + sep) || path.startsWith(p.path + sep))) {
@@ -94,7 +94,7 @@ export async function changeFiles(input: Change | string, ctx: FileContext) {
     for (const plan of plans) {
       ctx.signal.throwIfAborted();
       if (plan.after === undefined) continue;
-      await resolvePath(ctx.root, plan.path);
+      await resolvePath(ctx, plan.path);
       await mkdir(dirname(plan.path), { recursive: true });
       const temp = join(dirname(plan.path), ".windline-" + crypto.randomUUID());
       const file = await open(temp, "wx", 0o600);
@@ -107,7 +107,7 @@ export async function changeFiles(input: Change | string, ctx: FileContext) {
       }
     }
     for (const plan of plans) {
-      await resolvePath(ctx.root, plan.path);
+      await resolvePath(ctx, plan.path);
       if (plan.before !== undefined) {
         const current = await readBytes(plan.path, ctx);
         if (decodeText(current.bytes) !== plan.before || (current.info.mode & 0o777) !== plan.mode) {

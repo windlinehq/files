@@ -1,11 +1,10 @@
 import { constants } from "node:fs";
 import { lstat, open, realpath, stat } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import type { FilesConfig } from "./settings";
 
-export interface FileContext {
+export interface FileContext extends FilesConfig {
   root: string;
-  maxFileBytes: number;
-  maxOutputBytes: number;
   signal: AbortSignal;
 }
 
@@ -17,14 +16,16 @@ export async function workspaceRoot(workspaceDir: string) {
 }
 
 // Check every existing component, including dangling links and ancestors of new files.
-export async function resolvePath(root: string, path: string): Promise<string> {
+export async function resolvePath(
+  { root, workspaceIsolation }: Pick<FileContext, "root" | "workspaceIsolation">, path: string,
+): Promise<string> {
   if (!path || !path.isWellFormed() || path.includes("\0")) throw new Error("Invalid file path.");
   const target = resolve(root, path);
-  const local = relative(root, target);
+  let current = workspaceIsolation === false ? parse(target).root : root;
+  const local = relative(current, target);
   if (isAbsolute(local) || local === ".." || local.startsWith(".." + sep)) {
     throw new Error("Path is outside the project workspace.");
   }
-  let current = root;
   for (const part of local.split(sep)) {
     current = join(current, part);
     const info = await lstat(current, { throwIfNoEntry: false });
