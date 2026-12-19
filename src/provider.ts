@@ -83,7 +83,8 @@ export function tools(context: PluginContext, settings: { current(): FilesConfig
       signal.throwIfAborted();
       const part = await tool.execute(input, { root, ...config, signal });
       if (!writing) signal.throwIfAborted();
-      result = { content: [typeof part === "string" ? { type: "text", text: bounded(part, config.maxOutputBytes) } : part] };
+      result = typeof part === "object" && "content" in part ? part
+        : { content: [typeof part === "string" ? { type: "text", text: bounded(part, config.maxOutputBytes) } : part] };
     } catch (error) {
       if (signal.aborted && !(error instanceof PartialChangeError)) {
         result = closed ? failure("TOOL_PROVIDER_UNLOADED", "Files stopped.", true)

@@ -1,8 +1,8 @@
 import Ajv2020 from "ajv/dist/2020.js";
-import type { JsonSchema, ToolResultPart, ToolSpec } from "@windline/sdk";
+import type { JsonSchema, ToolResult, ToolResultPart, ToolSpec } from "@windline/sdk";
 import { changeFiles, edit } from "./changes";
 import { discover } from "./discovery";
-import { read } from "./read";
+import { attach, read } from "./read";
 import type { FileContext } from "./workspace";
 
 const ajv = new Ajv2020({ ownProperties: true });
@@ -14,17 +14,17 @@ const glob = { type: "string", minLength: 1, maxLength: 1024, description: "Glob
 export const catalog = new Map<string, {
   spec: ToolSpec;
   validate: (input: unknown) => input is Record<string, unknown>;
-  execute: (input: unknown, ctx: FileContext) => Promise<string | ToolResultPart>;
+  execute: (input: unknown, ctx: FileContext) => Promise<string | ToolResultPart | ToolResult>;
 }>();
 
 function tool<T>(
   name: string, description: string, tags: string[], required: string[], properties: JsonSchema,
-  execute: (input: T, ctx: FileContext) => Promise<string | ToolResultPart>,
+  execute: (input: T, ctx: FileContext) => Promise<string | ToolResultPart | ToolResult>,
 ) {
   const inputSchema = { type: "object", additionalProperties: false, properties, required };
   const spec: ToolSpec = {
     provider: "windline-files", name, description, tags: ["files", ...tags], inputSchema,
-    deferred: !["read", "search", "edit"].includes(name),
+    deferred: !["read", "search", "edit", "attach"].includes(name),
     idempotency: tags.includes("write") ? "non_idempotent" : "read_only",
   };
   catalog.set(name, { spec, validate: ajv.compile<Record<string, unknown>>(inputSchema), execute: (input, ctx) => execute(input as T, ctx) });
@@ -56,3 +56,8 @@ tool<{ patch: string }>("apply_patch",
   "Apply exact file changes between *** Begin Patch and *** End Patch. Use *** Add File: path with +lines, *** Delete File: path, or *** Update File: path with @@ hunks and space, - or + line prefixes. No renames.",
   ["write", "edit", "patch"], ["patch"], { patch: { ...text, minLength: 1 } },
   ({ patch }, ctx) => changeFiles(patch, ctx));
+
+tool("attach", "Send finished files to the user as downloadable copies in this conversation. Use this for deliverables, including images. Writing a file or mentioning its path does not send it.",
+  ["read", "attachment"], ["paths"], {
+    paths: { type: "array", items: path, minItems: 1, maxItems: 10, uniqueItems: true },
+  }, attach);

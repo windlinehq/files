@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import type { ToolResultPart } from "@windline/sdk";
 import { bounded, decodeText, readBytes, resolvePath, type FileContext } from "./workspace";
 
@@ -43,4 +44,19 @@ export async function read(
   }
   if (!lines.length) throw new Error("startLine is beyond the end of the file.");
   return { type: "text", text: bounded(lines.join("\n"), ctx.maxOutputBytes) };
+}
+
+export async function attach({ paths }: { paths: string[] }, ctx: FileContext) {
+  const attachments = [];
+  let total = 0;
+  for (const path of paths) {
+    const target = await resolvePath(ctx, path);
+    const { bytes } = await readBytes(target, ctx);
+    total += bytes.length;
+    if (total > 50 * 1024 * 1024) throw new Error("Attachments exceed 50 MiB in total.");
+    const mimeType = imageType(bytes) ?? (Bun.file(target).type.split(";")[0] || "application/octet-stream");
+    attachments.push({ name: basename(target), mimeType, data: bytes.toString("base64") });
+  }
+  const text = bounded("Attached " + attachments.map(f => JSON.stringify(f.name)).join(", "), ctx.maxOutputBytes);
+  return { content: [{ type: "text" as const, text }], attachments };
 }

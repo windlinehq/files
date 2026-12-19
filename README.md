@@ -11,7 +11,7 @@ bun ../core/bin/windline.ts plugin install --local "$PWD" --copy
 bun ../core/bin/windline.ts config validate
 ```
 
-**Workspace isolation** is on by default. All seven tools stay within the project directory. Agent supplies its absolute `workspaceDir` on the invocation. Direct callers must supply that field alongside `name`, `callId` and `input`.
+**Workspace isolation** is on by default. All eight tools stay within the project directory. Agent supplies its absolute `workspaceDir` on the invocation. Direct callers must supply that field alongside `name`, `callId` and `input`.
 
 Turn off **Files → Workspace isolation** in Settings or set `workspaceIsolation = false` in the plugin configuration to allow reads and writes outside the project using absolute paths or `..`. This applies to all sessions on the next call. Relative paths start at the project root. With isolation off, calls without a project use Windline’s working directory. Both modes reject symbolic links and refuse to modify Git metadata under `.git`.
 
@@ -22,6 +22,7 @@ Install only with trusted plugins and workspaces. Agent handles tool approvals. 
 | Tool | Input and behavior |
 | --- | --- |
 | `read` | `path`, optional inclusive `startLine` and `endLine` starting at 1. Returns numbered UTF-8 text, up to 2,000 lines by default. PNG, JPEG, GIF and WebP signatures return a base64 image part without line ranges. |
+| `attach` | Sends copies of 1 to 10 regular files in `paths` to the conversation. Uses the same isolation and per-file size limit as `read`, with a 50 MiB combined limit. A failed batch sends nothing. |
 | `list` | Lists immediate entries with type and file size. |
 | `glob` | Finds files matching a Bun glob in `pattern`, such as `**/*.ts`. |
 | `search` | Searches for a single line of literal text in `pattern`. Optional `glob` restricts files. Set `caseSensitive` to false to ignore case. Returns paths, line numbers and excerpts. |
@@ -29,7 +30,7 @@ Install only with trusted plugins and workspaces. Agent handles tool approvals. 
 | `edit` | Replaces one exact, unique occurrence of `oldText` at `path` with `newText`. Include whitespace and original line endings. An empty replacement removes the match. |
 | `apply_patch` | Accepts a `patch` string with add, update and delete sections. See the example below. |
 
-Agent can show `read`, `search` and `edit` immediately. Discover the other four with `tool_search`, or use `tool_call` with a qualified name.
+Agent can show `read`, `search`, `edit` and `attach` immediately. Discover the other four with `tool_search`, or use `tool_call` with a qualified name.
 
 ```json
 {"name":"windline-files/glob","arguments":{"path":"src","pattern":"**/*.ts"}}
@@ -38,6 +39,8 @@ Agent can show `read`, `search` and `edit` immediately. Discover the other four 
 `list`, `glob` and `search` take an optional directory `path` (default project root). All include hidden files, generated directories and files listed in `.gitignore`. Results have no count limit. The text byte budget still applies. Incomplete results end with a JSON record stating `"truncated":true` and the reason. Search skips binary, unreadable and oversized files.
 
 Glob patterns are relative to the selected directory. Returned paths and **Ignore patterns** are project-relative. The ignore list starts empty. Names such as `node_modules` and `*.tmp` match anywhere. Use `src/generated/**` for a subtree. Ignore patterns filter discovery only. Direct reads and edits still work.
+
+Use `attach({ paths: ["report.pdf", "figures/chart.png"] })` to deliver files. Use an Agent version that supports `ToolResult.attachments`. The provider returns base64 bytes separately from model content. Agent stores them as assistant message files, readable by anyone with access to the session even if the originals change or disappear.
 
 ## Patches
 
@@ -76,4 +79,4 @@ Cancellation and deadlines are cooperative. Calls have a 60-second cap. Files ke
 
 ## Development
 
-Install the sibling Core checkout's dependencies and build its SDK. In this repository, run `bun install --frozen-lockfile`, `bun run typecheck` and `bun test`. The Core integration test loads the plugin in a disposable home, invokes all seven tools, checks workspace isolation and verifies live settings after restart.
+Install the sibling Core checkout's dependencies and build its SDK. In this repository, run `bun install --frozen-lockfile`, `bun run typecheck` and `bun test`. The Core integration test loads the plugin in a disposable home, invokes all eight tools, checks workspace isolation and verifies live settings after restart.

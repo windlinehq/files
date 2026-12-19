@@ -4,7 +4,7 @@ import type { PluginContext, PluginDefinition, SettingsSnapshot, ToolResult, Too
 import { mkdir, mkdtempDisposable, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-test("Core routes all seven tools and persists live settings in a disposable Windline home", async () => {
+test("Core routes all eight tools and persists live settings in a disposable Windline home", async () => {
   await using temp = await mkdtempDisposable(join(import.meta.dir, "core-"));
   const home = temp.path;
   const workspaceDir = join(home, "project");
@@ -70,9 +70,9 @@ test("Core routes all seven tools and persists live settings in a disposable Win
         continue;
       }
       const specs = await call("listTools") as ToolSpec[];
-      expect(specs.map(t => t.name)).toEqual(["read", "list", "glob", "search", "write", "edit", "apply_patch"]);
+      expect(specs.map(t => t.name)).toEqual(["read", "list", "glob", "search", "write", "edit", "apply_patch", "attach"]);
       expect(specs.every(t => t.provider === name && t.tags?.includes("files"))).toBe(true);
-      expect(specs.filter(t => !t.deferred).map(t => t.name)).toEqual(["read", "search", "edit"]);
+      expect(specs.filter(t => !t.deferred).map(t => t.name)).toEqual(["read", "search", "edit", "attach"]);
       expect(await call("listTools", { tags: ["patch"] })).toEqual([specs[6]]);
       expect(await call("getTool", "read")).toEqual(specs[0]);
       const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -84,6 +84,20 @@ test("Core routes all seven tools and persists live settings in a disposable Win
       expect(await invoke("write", { path, content: "hello\n" })).toContain("Added");
       expect(await invoke("edit", { path, oldText: "hello", newText: "world" })).toContain("+world");
       expect(await invoke("read", { path })).toBe("1\tworld");
+      expect(await call("invokeTool", {
+        name: "attach", callId: "send", workspaceDir, input: { paths: ["image.png", path] },
+      })).toEqual({
+        content: [{ type: "text", text: 'Attached "image.png", "a.txt"' }],
+        attachments: [
+          { name: "image.png", mimeType: "image/png", data },
+          { name: path, mimeType: "text/plain", data: Buffer.from("world\n").toString("base64") },
+        ],
+      });
+      for (const paths of [[], [path, path], [path, file], ["."], ["missing"]]) {
+        const result = await call("invokeTool", { name: "attach", callId: crypto.randomUUID(), workspaceDir, input: { paths } });
+        expect(result).toMatchObject({ isError: true });
+        expect(result).not.toHaveProperty("attachments");
+      }
       expect(await invoke("list", {})).toContain(path);
       expect(await invoke("glob", { pattern: "**/*.txt" })).toContain(path);
       expect(await invoke("search", { pattern: "world" })).toContain(path);
