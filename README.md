@@ -22,7 +22,7 @@ Install only with trusted plugins and workspaces. Agent handles tool approvals. 
 | Tool | Input and behavior |
 | --- | --- |
 | `read` | `path`, optional inclusive `startLine` and `endLine` starting at 1. Returns numbered UTF-8 text, up to 2,000 lines by default. PNG, JPEG, GIF and WebP signatures return a base64 image part without line ranges. |
-| `attach` | Sends copies of 1 to 10 regular files in `paths` to the conversation. Uses the same isolation and per-file size limit as `read`, with a 50 MiB combined limit. A failed batch sends nothing. |
+| `attach` | Sends copies of 1 to 10 regular files in `paths` to the conversation. Uses the same isolation as `read`. The default limit is 20 MiB per attachment and 50 MiB combined. A failed batch sends nothing. |
 | `list` | Lists immediate entries with type and file size. |
 | `glob` | Finds files matching a Bun glob in `pattern`, such as `**/*.ts`. |
 | `search` | Searches for a single line of literal text in `pattern`. Optional `glob` restricts files. Set `caseSensitive` to false to ignore case. Returns paths, line numbers and excerpts. |
@@ -68,12 +68,15 @@ Files validates every change before staging replacements. Patches can touch up t
 [windline-files]
 workspaceIsolation = true
 maxFileBytes = 2097152
+maxAttachmentBytes = 20971520
 maxOutputBytes = 32768
 defaultReadLines = 2000
 ignorePatterns = []
 ```
 
-The byte limits apply per file (1,024 to 8,388,608 bytes) and per text result (256 to 1,048,576 bytes). The file limit applies even to line ranges and bounds image bytes before base64 encoding. Image display depends on the inference provider. **Default read length** controls the number of lines when a read omits `endLine`. Save edits to **Ignore patterns** together. Other controls apply immediately. Overrides persist in plugin data. Clearing an override restores its startup value. The settings permissions are `settings.providers.windline-files.read` and `settings.providers.windline-files.write`.
+Set **Maximum attachment size** in Files settings or configure `maxAttachmentBytes` from 1,024 to 52,428,800 bytes. This applies to each file sent with `attach`, before base64 encoding. For example, `31457280` allows 30 MiB per file. The 50 MiB total per call still applies.
+
+`maxFileBytes` (1,024 to 8,388,608 bytes) controls regular reads and edits, including line ranges and image reads. `maxOutputBytes` (256 to 1,048,576 bytes) limits text results. Image display depends on the inference provider. **Default read length** controls the number of lines when a read omits `endLine`. Save edits to **Ignore patterns** together. Other controls apply immediately. Overrides persist in plugin data. Clearing an override restores its startup value. The settings permissions are `settings.providers.windline-files.read` and `settings.providers.windline-files.write`.
 
 Cancellation and deadlines are cooperative. Calls have a 60-second cap. Files keeps metadata for active calls and the last 64 completed calls in memory, with inputs redacted and results omitted. Use unique call IDs. Other callers need `tools.runs.read` to inspect a run or `tools.runs.manage` to cancel one.
 

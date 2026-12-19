@@ -36,13 +36,13 @@ export async function resolvePath(
   return target;
 }
 
-export async function readBytes(path: string, ctx: FileContext) {
+export async function readBytes(path: string, ctx: FileContext, maxBytes = ctx.maxFileBytes) {
   ctx.signal.throwIfAborted();
   const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0));
   try {
     const info = await file.stat();
     if (!info.isFile()) throw new Error("Expected a regular file.");
-    if (info.size > ctx.maxFileBytes) throw new Error(`File exceeds ${ctx.maxFileBytes} bytes.`);
+    if (info.size > maxBytes) throw new Error(`File exceeds ${maxBytes} bytes.`);
     const bytes = Buffer.alloc(info.size + 1);
     let offset = 0;
     while (offset < bytes.length) {

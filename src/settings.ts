@@ -3,11 +3,16 @@ import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ignoreGlobs } from "./discovery";
 
-export const defaults = { workspaceIsolation: true, defaultReadLines: 2000, ignorePatterns: [] as string[], maxFileBytes: 2097152, maxOutputBytes: 32768 };
+export const defaults = {
+  workspaceIsolation: true, defaultReadLines: 2000, ignorePatterns: [] as string[],
+  maxFileBytes: 2097152, maxAttachmentBytes: 20 * 1024 * 1024, maxOutputBytes: 32768,
+};
 export type FilesConfig = typeof defaults;
 const fields = [
   { id: "defaultReadLines", label: "Default read length", min: 1, max: 100000000 },
   { id: "maxFileBytes", label: "Maximum file size", min: 1024, max: 8388608 },
+  { id: "maxAttachmentBytes", label: "Maximum attachment size", min: 1024, max: 50 * 1024 * 1024,
+    description: "Per file sent with attach. Defaults to 20 MiB. All files in one call must fit within 50 MiB." },
   { id: "maxOutputBytes", label: "Maximum text output", min: 256, max: 1048576 },
 ] as const;
 

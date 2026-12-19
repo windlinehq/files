@@ -51,7 +51,7 @@ export async function attach({ paths }: { paths: string[] }, ctx: FileContext) {
   let total = 0;
   for (const path of paths) {
     const target = await resolvePath(ctx, path);
-    const { bytes } = await readBytes(target, ctx);
+    const { bytes } = await readBytes(target, ctx, ctx.maxAttachmentBytes);
     total += bytes.length;
     if (total > 50 * 1024 * 1024) throw new Error("Attachments exceed 50 MiB in total.");
     const mimeType = imageType(bytes) ?? (Bun.file(target).type.split(";")[0] || "application/octet-stream");

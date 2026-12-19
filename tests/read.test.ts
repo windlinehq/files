@@ -1,8 +1,8 @@
 import { defaults } from "../src/settings";
 import { expect, test } from "bun:test";
-import { mkdtempDisposable, symlink, writeFile } from "node:fs/promises";
+import { mkdtempDisposable, symlink, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { read } from "../src/read";
+import { attach, read } from "../src/read";
 import { bounded, resolvePath } from "../src/workspace";
 
 test("read numbers inclusive lines, caps UTF-8 text, and detects binary data and images", async () => {
@@ -38,4 +38,19 @@ test("new and existing paths must stay below the root without crossing links", a
     await expect(resolvePath(ctx, path)).rejects.toThrow();
   }
   expect(await resolvePath(ctx, "new/child")).toBe(join(dir.path, "new/child"));
+});
+
+test("attach defaults to 20 MiB independently of the regular file limit", async () => {
+  await using dir = await mkdtempDisposable(join(import.meta.dir, "attach-"));
+  const ctx = { root: dir.path, ...defaults, signal: new AbortController().signal };
+  const path = "export.zip";
+  const target = join(dir.path, path);
+  const limit = 20 * 1024 * 1024;
+  await writeFile(target, "");
+  await truncate(target, limit);
+  await expect(read({ path }, ctx)).rejects.toThrow("2097152 bytes");
+  const result = await attach({ paths: [path] }, ctx);
+  expect(Buffer.byteLength(result.attachments[0].data, "base64")).toBe(limit);
+  await truncate(target, limit + 1);
+  await expect(attach({ paths: [path] }, ctx)).rejects.toThrow("20971520 bytes");
 });

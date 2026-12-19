@@ -13,7 +13,7 @@ test("Core routes all eight tools and persists live settings in a disposable Win
   await mkdir(workspaceDir);
   await mkdir(fixture, { recursive: true });
   await symlink(resolve(import.meta.dir, ".."), join(home, "plugins", name), "dir");
-  await writeFile(join(home, "config.toml"), "[windline-files]\nmaxOutputBytes = 1024\n");
+  await writeFile(join(home, "config.toml"), "[windline-files]\nmaxOutputBytes = 1024\nmaxAttachmentBytes = 1024\n");
   await writeFile(join(fixture, "windline.json"), JSON.stringify({
     name: "test-client", entry: "index.js", require: ["tools@1", "settings@1"],
   }));
@@ -55,7 +55,9 @@ test("Core routes all eight tools and persists live settings in a disposable Win
       const opened = await settings("open");
       const external = "../shared";
       const file = join(home, "shared", "file.txt");
+      const paths = ["sample.bin"];
       if (restart) {
+        expect(await invoke("attach", { paths })).toContain("sample.bin");
         expect(await invoke("read", { path: ".local" })).toBe("1\tfirst\n[more lines available from line 2]");
         expect(await invoke("read", { path: ".local", endLine: 2 })).toBe("1\tfirst\n2\tsecond");
         expect(await invoke("list", {})).not.toContain(".local");
@@ -108,8 +110,15 @@ test("Core routes all eight tools and persists live settings in a disposable Win
 
       await expect(invoke("write", { path: file, content: "blocked" })).rejects.toThrow("outside");
       await expect(invoke("list", { path: ".." })).rejects.toThrow("outside");
+      await writeFile(join(workspaceDir, paths[0]), Buffer.alloc(1025, 65));
+      await expect(invoke("attach", { paths })).rejects.toThrow("1024 bytes");
+      expect(await invoke("read", { path: paths[0] })).toContain("AAA");
+      const raised = await settings("change", {
+        ...opened, mode: "live", inputId: "maxAttachmentBytes", op: "set", value: 1025,
+      });
+      expect(await invoke("attach", { paths })).toContain("sample.bin");
       const unlocked = await settings("change", {
-        ...opened, mode: "live", inputId: "workspaceIsolation", op: "set", value: false,
+        ...raised, mode: "live", inputId: "workspaceIsolation", op: "set", value: false,
       });
       expect(await invoke("write", { path: file, content: "hello" })).toContain("Added");
       expect(await invoke("edit", { path: external + "/file.txt", oldText: "hello", newText: "edited" })).toContain("+edited");
