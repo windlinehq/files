@@ -13,7 +13,7 @@ test("Core routes all eight tools and persists live settings in a disposable Win
   await mkdir(workspaceDir);
   await mkdir(fixture, { recursive: true });
   await symlink(resolve(import.meta.dir, ".."), join(home, "plugins", name), "dir");
-  await writeFile(join(home, "config.toml"), "[windline-files]\nmaxOutputBytes = 1024\nmaxAttachmentBytes = 1024\n");
+  await writeFile(join(home, "config.toml"), "[windline-files]\nworkspaceIsolation = true\nmaxOutputBytes = 1024\nmaxAttachmentBytes = 1024\n");
   await writeFile(join(fixture, "windline.json"), JSON.stringify({
     name: "test-client", entry: "index.js", require: ["tools@1", "settings@1"],
   }));
@@ -155,3 +155,32 @@ test("Core routes all eight tools and persists live settings in a disposable Win
     }
   }
 }, 15000);
+
+test("fresh Files installs start unrestricted and existing empty data directories retain isolation", async () => {
+  for (const legacy of [false, true]) {
+    await using temp = await mkdtempDisposable(join(import.meta.dir, "defaults-"));
+    const home = temp.path;
+    const name = "windline-files";
+    const fixture = join(home, "plugins", "client");
+    await mkdir(fixture, { recursive: true });
+    await symlink(resolve(import.meta.dir, ".."), join(home, "plugins", name), "dir");
+    if (legacy) await mkdir(join(home, "data", name), { recursive: true });
+    await writeFile(join(fixture, "windline.json"), JSON.stringify({ name: "client", entry: "index.js", require: ["tools@1"] }));
+    const entry = join(fixture, "index.js");
+    await writeFile(entry, "export default {};");
+    let ctx!: PluginContext;
+    Object.assign((await import(entry)).default, { init(context: PluginContext) { ctx = context; } });
+    for (let i = 0; i < 2; i++) {
+      const core = await startCore({ home, log() {} });
+      try {
+        expect(core.rejected).toEqual([]);
+        const result = await ctx.scopes.call("tools@1", name, "invokeTool", {
+          callId: crypto.randomUUID(), workspaceDir: fixture, name: "read", input: { path: "../../config.toml" },
+        }) as ToolResult;
+        expect(Boolean(result.isError)).toBe(legacy);
+      } finally {
+        await core.stop();
+      }
+    }
+  }
+});

@@ -31,7 +31,7 @@ test("write requires explicit overwrite and edit is unique, literal and mode pre
 
 test("patch validates all changes before publishing and rejects conflicting paths", async () => {
   await using dir = await mkdtempDisposable(join(import.meta.dir, "patch-"));
-  const ctx = context(dir.path);
+  const ctx = { ...context(dir.path), workspaceIsolation: true };
   const apply = (body: string) => changeFiles("*** Begin Patch\n" + body + "\n*** End Patch", ctx);
   await writeFile(join(dir.path, "a"), "old\n");
   for (const body of [
@@ -54,7 +54,7 @@ test("writes refuse links, leave other hard links intact, and reject binary targ
   await using dir = await mkdtempDisposable(join(import.meta.dir, "links-"));
   const root = join(dir.path, "project");
   await mkdir(root);
-  const ctx = context(root);
+  const ctx = { ...context(root), workspaceIsolation: true };
   const outside = join(dir.path, "outside");
   await writeFile(outside, "keep");
   await link(outside, join(root, "hard"));

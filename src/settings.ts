@@ -1,10 +1,10 @@
 import { createSettingsProvider, type PluginContext, type SettingsIssue, type SettingsPatch } from "@windline/sdk";
-import { readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { lstat, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ignoreGlobs } from "./discovery";
 
 export const defaults = {
-  workspaceIsolation: true, defaultReadLines: 2000, ignorePatterns: [] as string[],
+  workspaceIsolation: false, defaultReadLines: 2000, ignorePatterns: [] as string[],
   maxFileBytes: 2097152, maxAttachmentBytes: 20 * 1024 * 1024, maxOutputBytes: 32768,
 };
 export type FilesConfig = typeof defaults;
@@ -55,7 +55,9 @@ export async function openSettings(context: PluginContext) {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  const startup = { ...defaults, ...context.config };
+  // Older Core versions left no marker, even for empty installations.
+  const created = await lstat(join(context.dataDir, ".windline-created"), { throwIfNoEntry: false });
+  const startup = { ...defaults, workspaceIsolation: created?.isFile() ? defaults.workspaceIsolation : true, ...context.config };
   if (validate(startup).length) throw new Error("Invalid Files configuration.");
   const settings = createSettingsProvider(context, {
     title: "Files",

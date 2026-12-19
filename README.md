@@ -11,9 +11,9 @@ bun ../core/bin/windline.ts plugin install --local "$PWD" --copy
 bun ../core/bin/windline.ts config validate
 ```
 
-**Workspace isolation** is on by default. All eight tools stay within the project directory. Agent supplies its absolute `workspaceDir` on the invocation. Direct callers must supply that field alongside `name`, `callId` and `input`.
+**Workspace isolation** defaults to off for new installations. Files accepts absolute paths and parent paths. Existing installations keep the previous default of on, even with no saved settings. Core marks newly created data directories with `.windline-created`. Installations created by older Core versions keep isolation on unless explicitly changed.
 
-Turn off **Files → Workspace isolation** in Settings or set `workspaceIsolation = false` in the plugin configuration to allow reads and writes outside the project using absolute paths or `..`. This applies to all sessions on the next call. Relative paths start at the project root. With isolation off, calls without a project use Windline’s working directory. Both modes reject symbolic links and refuse to modify Git metadata under `.git`.
+Change **Files → Workspace isolation** in Settings or set `workspaceIsolation = true` to confine all eight tools to the supplied project directory. This applies to all sessions on the next call. Relative paths start at the project root. With isolation off, calls without a project use Windline’s working directory. Both modes reject symbolic links and refuse to modify Git metadata under `.git`.
 
 Install only with trusted plugins and workspaces. Agent handles tool approvals. Files adds no file permission nodes. A direct caller can choose a workspace, and another process can change paths between checks. Use OS isolation for untrusted work. File contents and diffs may appear in the session transcript.
 
