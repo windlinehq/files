@@ -1,4 +1,4 @@
-import { defaults } from "../src/settings";
+import { defaults } from "../src/config";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";

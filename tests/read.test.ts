@@ -1,4 +1,4 @@
-import { defaults } from "../src/settings";
+import { defaults } from "../src/config";
 import { expect, test } from "bun:test";
 import { mkdtempDisposable, symlink, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";

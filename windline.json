@@ -2,24 +2,57 @@
   "name": "windline-files",
   "shortname": "files",
   "entry": "src/index.ts",
-  "provides": ["tools@1", "settings@1"],
+  "provides": ["tools@1"],
   "permissions": [
-    "settings.providers.windline-files.read",
-    "settings.providers.windline-files.write"
+    "config.plugins.windline-files.read",
+    "config.plugins.windline-files.write"
   ],
   "config": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
-      "workspaceIsolation": { "type": "boolean" },
-      "defaultReadLines": { "type": "integer", "minimum": 1, "maximum": 100000000 },
-      "ignorePatterns": {
-        "type": "array", "uniqueItems": true,
-        "items": { "type": "string", "minLength": 1, "maxLength": 1024 }
+      "workspaceIsolation": {
+        "title": "Workspace isolation",
+        "description": "Restrict Files to the project directory. When unset, new installations default to off and older installations default to on. Turning this off allows reads and writes outside the project.",
+        "type": "boolean",
+        "x-windline": { "editable": true, "live": true, "group": "Workspace" }
       },
-      "maxOutputBytes": { "type": "integer", "minimum": 256, "maximum": 1048576 },
-      "maxAttachmentBytes": { "type": "integer", "minimum": 1024, "maximum": 52428800 },
-      "maxFileBytes": { "type": "integer", "minimum": 1024, "maximum": 8388608 }
+      "defaultReadLines": {
+        "title": "Default read length",
+        "description": "Maximum number of lines returned when read omits endLine.",
+        "type": "integer", "minimum": 1, "maximum": 100000000,
+        "default": 2000,
+        "x-windline": { "editable": true, "live": true, "group": "Limits", "unit": "lines" }
+      },
+      "ignorePatterns": {
+        "title": "Ignore patterns",
+        "description": "Exclude files and directories from list, glob and search. Names match at any depth. Use / for project-relative paths.",
+        "type": "array", "uniqueItems": true,
+        "items": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "default": [],
+        "x-windline": { "editable": true, "live": true, "group": "Discovery", "control": "json" }
+      },
+      "maxOutputBytes": {
+        "title": "Maximum text output",
+        "description": "Maximum size of text returned by a file tool.",
+        "type": "integer", "minimum": 256, "maximum": 1048576,
+        "default": 32768,
+        "x-windline": { "editable": true, "live": true, "group": "Limits", "unit": "bytes" }
+      },
+      "maxAttachmentBytes": {
+        "title": "Maximum attachment size",
+        "description": "Per file sent with attach. All files in one call must fit within 50 MiB.",
+        "type": "integer", "minimum": 1024, "maximum": 52428800,
+        "default": 20971520,
+        "x-windline": { "editable": true, "live": true, "group": "Limits", "unit": "bytes" }
+      },
+      "maxFileBytes": {
+        "title": "Maximum file size",
+        "description": "Maximum size of regular files processed by read, write, edit, and search. Attachments use their own size limit.",
+        "type": "integer", "minimum": 1024, "maximum": 8388608,
+        "default": 2097152,
+        "x-windline": { "editable": true, "live": true, "group": "Limits", "unit": "bytes" }
+      }
     },
     "additionalProperties": false
   }

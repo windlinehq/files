@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { startCore } from "@windline/core";
-import type { PluginContext, PluginDefinition, SettingsSnapshot, ToolResult, ToolSpec } from "@windline/sdk";
+import type { ConfigDescription, ConfigPatch, PluginContext, PluginDefinition, ToolResult, ToolSpec } from "@windline/sdk";
 import { mkdir, mkdtempDisposable, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-test("Core routes all eight tools and persists live settings in a disposable Windline home", async () => {
+test("Core routes all eight tools and persists live config in a disposable Windline home", async () => {
   await using temp = await mkdtempDisposable(join(import.meta.dir, "core-"));
   const home = temp.path;
   const workspaceDir = join(home, "project");
@@ -15,7 +15,7 @@ test("Core routes all eight tools and persists live settings in a disposable Win
   await symlink(resolve(import.meta.dir, ".."), join(home, "plugins", name), "dir");
   await writeFile(join(home, "config.toml"), "[windline-files]\nworkspaceIsolation = true\nmaxOutputBytes = 1024\nmaxAttachmentBytes = 1024\n");
   await writeFile(join(fixture, "windline.json"), JSON.stringify({
-    name: "test-client", entry: "index.js", require: ["tools@1", "settings@1"],
+    name: "test-client", entry: "index.js", require: ["tools@1"],
   }));
   let ctx!: PluginContext;
   const entry = join(fixture, "index.js");
@@ -28,7 +28,6 @@ test("Core routes all eight tools and persists live settings in a disposable Win
     const core = await startCore({ home, log() {} });
     try {
       expect(core.rejected).toEqual([]);
-      expect(ctx.scopes.providers("settings@1")).toContain(name);
       const call = (method: string, ...args: unknown[]) => ctx.scopes.call("tools@1", name, method, ...args);
       const invoke = async (name: string, input: unknown) => {
         const result = await call("invokeTool", { callId: crypto.randomUUID(), workspaceDir, name, input }) as ToolResult;
@@ -40,19 +39,26 @@ test("Core routes all eight tools and persists live settings in a disposable Win
       if (!restart) {
         core.permissions.createUser(userId);
         for (const permission of ["read", "write"]) {
-          core.permissions.grantUserPermission(userId, "settings.providers." + name + "." + permission);
+          core.permissions.grantUserPermission(userId, "config.plugins." + name + "." + permission);
         }
       }
       const { token } = core.tokens.mint({ userId });
-      const { delegation } = core.tokens.signDelegation({ token, plugin: name });
-      const settings = async (method: string, payload = {}) => {
-        const result = await ctx.scopes.call("settings@1", name, method, { ...payload, delegation }) as
-          { ok: boolean; snapshot: SettingsSnapshot };
-        if (!result.ok) throw new Error(JSON.stringify(result));
-        const { sessionId, revision } = result.snapshot;
-        return { sessionId, revision };
+      let config: ConfigDescription = await ctx.config.describe(token, name);
+      const patchConfig = async (patch: ConfigPatch) => {
+        config = await ctx.config.patch(token, name, config.revision, patch);
+        return config;
       };
-      const opened = await settings("open");
+      if (restart) {
+        expect(config.values).toMatchObject({
+          workspaceIsolation: false,
+          maxOutputBytes: 256,
+          maxAttachmentBytes: 1025,
+          defaultReadLines: 1,
+          ignorePatterns: [".local"],
+        });
+      } else {
+        expect(config.values).toMatchObject({ workspaceIsolation: true, maxOutputBytes: 1024, maxAttachmentBytes: 1024 });
+      }
       const external = "../shared";
       const file = join(home, "shared", "file.txt");
       const paths = ["sample.bin"];
@@ -62,11 +68,9 @@ test("Core routes all eight tools and persists live settings in a disposable Win
         expect(await invoke("read", { path: ".local", endLine: 2 })).toBe("1\tfirst\n2\tsecond");
         expect(await invoke("list", {})).not.toContain(".local");
         expect(await invoke("read", { path: file })).toBe("1\tpatched");
-        const cleared = await settings("change", {
-          ...opened, mode: "live", inputId: "workspaceIsolation", op: "clear",
-        });
-        await settings("save", cleared);
-        await expect(invoke("read", { path: file })).rejects.toThrow("outside");
+        await patchConfig({ workspaceIsolation: null });
+        expect(config.values).not.toHaveProperty("workspaceIsolation");
+        expect(await invoke("read", { path: file })).toBe("1\tpatched");
 
         expect(await invoke("read", { path: "a.txt" })).toContain("truncated");
         continue;
@@ -113,13 +117,9 @@ test("Core routes all eight tools and persists live settings in a disposable Win
       await writeFile(join(workspaceDir, paths[0]), Buffer.alloc(1025, 65));
       await expect(invoke("attach", { paths })).rejects.toThrow("1024 bytes");
       expect(await invoke("read", { path: paths[0] })).toContain("AAA");
-      const raised = await settings("change", {
-        ...opened, mode: "live", inputId: "maxAttachmentBytes", op: "set", value: 1025,
-      });
+      await patchConfig({ maxAttachmentBytes: 1025 });
       expect(await invoke("attach", { paths })).toContain("sample.bin");
-      const unlocked = await settings("change", {
-        ...raised, mode: "live", inputId: "workspaceIsolation", op: "set", value: false,
-      });
+      await patchConfig({ workspaceIsolation: false });
       expect(await invoke("write", { path: file, content: "hello" })).toContain("Added");
       expect(await invoke("edit", { path: external + "/file.txt", oldText: "hello", newText: "edited" })).toContain("+edited");
       expect(await invoke("apply_patch", {
@@ -134,19 +134,11 @@ test("Core routes all eight tools and persists live settings in a disposable Win
       await expect(invoke("read", { path: "../alias/file.txt" })).rejects.toThrow("Symbolic links");
       await expect(invoke("write", { path: "../shared/.git/config", content: "" })).rejects.toThrow("Git metadata");
 
-      const changed = await settings("change", {
-        ...unlocked, mode: "live", inputId: "maxOutputBytes", op: "set", value: 256,
-      });
+      await patchConfig({ maxOutputBytes: 256 });
       await writeFile(join(workspaceDir, ".local"), "first\nsecond");
       expect(await invoke("list", {})).toContain(".local");
-      const length = await settings("change", {
-        ...changed, mode: "live", inputId: "defaultReadLines", op: "set", value: 1,
-      });
-      const patterns = await settings("change", {
-        ...length, mode: "configured", inputId: "ignorePatterns", op: "set", value: [".local"],
-      });
-      expect(await invoke("search", { pattern: "second" })).toContain(".local");
-      await settings("save", patterns);
+      await patchConfig({ defaultReadLines: 1 });
+      await patchConfig({ ignorePatterns: [".local"] });
       expect(await invoke("search", { pattern: "second" })).not.toContain(".local");
       expect(await invoke("read", { path })).toContain("truncated");
     } finally {
@@ -174,6 +166,21 @@ test("fresh Files installs start unrestricted and existing empty data directorie
       const core = await startCore({ home, log() {} });
       try {
         expect(core.rejected).toEqual([]);
+        const userId = "tester";
+        if (i === 0) {
+          core.permissions.createUser(userId);
+          core.permissions.grantUserPermission(userId, "config.plugins." + name + ".read");
+        }
+        const { token } = core.tokens.mint({ userId });
+        const config: ConfigDescription = await ctx.config.describe(token, name);
+        expect(config.values).toEqual({});
+        expect(config.displays).toContainEqual({
+          title: "Workspace isolation fallback",
+          text: legacy
+            ? "Enabled for older installations without a creation marker."
+            : "Disabled for new installations with a creation marker.",
+          group: "Workspace",
+        });
         const result = await ctx.scopes.call("tools@1", name, "invokeTool", {
           callId: crypto.randomUUID(), workspaceDir: fixture, name: "read", input: { path: "../../config.toml" },
         }) as ToolResult;

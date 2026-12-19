@@ -1,6 +1,5 @@
-import { defaults } from "../src/settings";
 import { expect, test } from "bun:test";
-import type { PluginContext, ToolInvocationRequest } from "@windline/sdk";
+import type { ConfigRecord, PluginContext, ToolInvocationRequest } from "@windline/sdk";
 import { mkdtempDisposable, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { tools } from "../src/provider";
@@ -9,12 +8,17 @@ const owner = { caller: "plugin:caller" };
 const other = { caller: "plugin:other" };
 const admin = { caller: "plugin:admin" };
 function provider(workspaceIsolation = true) {
+  let values: ConfigRecord = {};
   const context = {
     name: "windline-files",
+    config: { get: () => values },
     permissions: { check: ({ principal }: { principal: string }) => ({ allowed: principal === admin.caller }) },
     tokens: { verifyDelegation: () => ({ userId: "verified" }) },
   } as unknown as PluginContext;
-  return tools(context, { current: () => ({ ...defaults, workspaceIsolation, maxOutputBytes: 256, maxFileBytes: 1024 }) });
+  return {
+    ...tools(context, workspaceIsolation),
+    setConfig(next: ConfigRecord) { values = next; },
+  };
 }
 
 test("schemas reject unexpected fields, invalid ranges, missing workspace and bad delegation", async () => {
@@ -94,6 +98,27 @@ test("with isolation off, calls without a project resolve paths from the working
     expect(write.isError).toBeFalsy();
     const read = await scope.invokeTool(owner, { name: "read", callId: "read", input: { path: file } });
     expect(read.content).toEqual([{ type: "text", text: "1\thello" }]);
+  } finally {
+    await close();
+  }
+});
+
+test("each call uses a fresh committed config snapshot", async () => {
+  await using temp = await mkdtempDisposable(join(import.meta.dir, "config-snapshot-"));
+  const { scope, setConfig, close } = provider();
+  const file = join(temp.path, "snapshot.txt");
+  try {
+    setConfig({ workspaceIsolation: false });
+    const write = await scope.invokeTool(owner, {
+      name: "write", callId: "snapshot-write", input: { path: relative(process.cwd(), file), content: "live" },
+    });
+    expect(write.isError).toBeFalsy();
+
+    setConfig({ workspaceIsolation: true });
+    const read = await scope.invokeTool(owner, {
+      name: "read", callId: "snapshot-read", input: { path: file },
+    });
+    expect(read.errorCode).toBe("TOOL_INVALID_INPUT");
   } finally {
     await close();
   }

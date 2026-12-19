@@ -2,7 +2,7 @@ import type { PluginContext, ToolInvocationRequest, ToolResult, ToolRunRecord, T
 import { isAbsolute } from "node:path";
 import { catalog } from "./catalog";
 import { PartialChangeError } from "./changes";
-import type { FilesConfig } from "./settings";
+import { currentFilesConfig } from "./config";
 import { bounded, workspaceRoot } from "./workspace";
 
 function failure(errorCode: NonNullable<ToolResult["errorCode"]>, text: string, cancelled = false): ToolResult {
@@ -11,7 +11,7 @@ function failure(errorCode: NonNullable<ToolResult["errorCode"]>, text: string, 
 
 type Active = { controller: AbortController; done: Promise<void> };
 
-export function tools(context: PluginContext, settings: { current(): FilesConfig }) {
+export function tools(context: PluginContext, workspaceIsolationFallback: boolean) {
   const records = new Map<string, ToolRunRecord>();
   const active = new Map<string, Active>();
   const finished: string[] = [];
@@ -29,7 +29,7 @@ export function tools(context: PluginContext, settings: { current(): FilesConfig
     const { name, callId, timeoutMs } = request;
     const tool = catalog.get(name);
     if (!tool) return failure("TOOL_NOT_FOUND", "Unknown file tool.");
-    const config = settings.current();
+    const config = currentFilesConfig(context, workspaceIsolationFallback);
     const workspaceDir = request.workspaceDir ?? (config.workspaceIsolation === false ? process.cwd() : undefined);
     if (typeof workspaceDir !== "string" || !isAbsolute(workspaceDir)) {
       return invalid("Files requires an absolute project workspaceDir.");

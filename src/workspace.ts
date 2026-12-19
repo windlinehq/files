@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { lstat, open, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
-import type { FilesConfig } from "./settings";
+import type { FilesConfig } from "./config";
 
 export interface FileContext extends FilesConfig {
   root: string;

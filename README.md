@@ -1,6 +1,6 @@
 # @windline/files
 
-Windline Files provides `tools@1` and `settings@1` for working with local project files. It uses the published `@windline/sdk` 0.2.1.
+Windline Files provides `tools@1` for working with local project files. It uses the sibling Core checkout's `@windline/sdk` 0.3.0 package.
 
 ## Install
 
@@ -11,11 +11,11 @@ bun ../core/bin/windline.ts plugin install --local "$PWD" --copy
 bun ../core/bin/windline.ts config validate
 ```
 
-**Workspace isolation** defaults to off for new installations. Files accepts absolute paths and parent paths. Existing installations keep the previous default of on, even with no saved settings. Core marks newly created data directories with `.windline-created`. Installations created by older Core versions keep isolation on unless explicitly changed.
+**Workspace isolation** defaults to off for new installations. Core marks newly created Files data directories with `.windline-created`. Older installations without that marker default to isolation on unless `workspaceIsolation` is explicitly configured. Core does not insert schema defaults into `config.toml`.
 
-Change **Files → Workspace isolation** in Settings or set `workspaceIsolation = true` to confine all eight tools to the supplied project directory. This applies to all sessions on the next call. Relative paths start at the project root. With isolation off, calls without a project use Windline’s working directory. Both modes reject symbolic links and refuse to modify Git metadata under `.git`.
+Set `workspaceIsolation = true` under `[windline-files]` in `config.toml` to confine all eight tools to the supplied project directory. Changes apply after Core commits the configuration. Relative paths start at the project root. With isolation off, calls without a project use Windline’s working directory, and absolute or parent paths can access files outside the project. Both modes reject symbolic links and refuse to modify Git metadata under `.git`.
 
-Install only with trusted plugins and workspaces. Agent handles tool approvals. Files adds no file permission nodes. A direct caller can choose a workspace, and another process can change paths between checks. Use OS isolation for untrusted work. File contents and diffs may appear in the session transcript.
+Install only with trusted plugins and workspaces. Agent handles tool approvals. Files does not enforce permissions for individual paths. A direct caller can choose a workspace, and another process can change paths between checks. Use OS isolation for untrusted work. File contents and diffs may appear in the session transcript.
 
 ## Tools
 
@@ -62,7 +62,7 @@ Start each update hunk with `@@`. Prefix unchanged lines with a space, removals 
 
 Files validates every change before staging replacements. Patches can touch up to 64 distinct files, with 16 MiB of combined original and resulting content. Patches and update targets each have a 200,000-line limit. Mutations run one at a time per provider and recheck existing text before replacement or deletion. New files require a filesystem supporting hard links. Replacements preserve ordinary permission bits and break existing hard links. A multi-file patch can partially apply if publication fails or is cancelled. Check the reported paths before retrying. Created directories can remain. Successful mutations return a size summary and bounded unified diffs when practical.
 
-## Settings and runs
+## Configuration and runs
 
 ```toml
 [windline-files]
@@ -74,12 +74,14 @@ defaultReadLines = 2000
 ignorePatterns = []
 ```
 
-Set **Maximum attachment size** in Files settings or configure `maxAttachmentBytes` from 1,024 to 52,428,800 bytes. This applies to each file sent with `attach`, before base64 encoding. For example, `31457280` allows 30 MiB per file. The 50 MiB total per call still applies.
+`config.toml` is the configuration store. Schema defaults are UI hints and are not written automatically. Every listed field is editable and live, so a committed change applies on the next tool call.
 
-`maxFileBytes` (1,024 to 8,388,608 bytes) controls regular reads and edits, including line ranges and image reads. `maxOutputBytes` (256 to 1,048,576 bytes) limits text results. Image display depends on the inference provider. **Default read length** controls the number of lines when a read omits `endLine`. Save edits to **Ignore patterns** together. Other controls apply immediately. Overrides persist in plugin data. Clearing an override restores its startup value. The settings permissions are `settings.providers.windline-files.read` and `settings.providers.windline-files.write`.
+`maxAttachmentBytes` (1,024 to 52,428,800 bytes) limits each file sent with `attach`, before base64 encoding. For example, `31457280` allows 30 MiB per file. The 50 MiB total per call still applies. `maxFileBytes` (1,024 to 8,388,608 bytes) controls regular reads and edits, including line ranges and image reads. `maxOutputBytes` (256 to 1,048,576 bytes) limits text results. Image display depends on the inference provider. **Default read length** controls the number of lines when a read omits `endLine`. **Ignore patterns** filter `list`, `glob` and `search`; invalid patterns are rejected before configuration is saved.
+
+Files declares `config.plugins.windline-files.read` and `config.plugins.windline-files.write` for users who manage these fields. It adds no file access permission nodes.
 
 Cancellation and deadlines are cooperative. Calls have a 60-second cap. Files keeps metadata for active calls and the last 64 completed calls in memory, with inputs redacted and results omitted. Use unique call IDs. Other callers need `tools.runs.read` to inspect a run or `tools.runs.manage` to cancel one.
 
 ## Development
 
-Install the sibling Core checkout's dependencies and build its SDK. In this repository, run `bun install --frozen-lockfile`, `bun run typecheck` and `bun test`. The Core integration test loads the plugin in a disposable home, invokes all eight tools, checks workspace isolation and verifies live settings after restart.
+Install the sibling Core checkout's dependencies and build its SDK. In this repository, run `bun install --ignore-scripts`, `bun run typecheck` and `bun test`. The Core integration test loads the plugin in a disposable home, invokes all eight tools, checks workspace isolation and verifies committed config after restart.
