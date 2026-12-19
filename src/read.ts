@@ -22,7 +22,7 @@ export async function read(
   const text = decodeText(bytes);
   if (!text) return { type: "text", text: "[empty file]" };
   const first = startLine ?? 1;
-  const last = endLine ?? first + 1999;
+  const last = endLine ?? first + ctx.defaultReadLines - 1;
   const lines: string[] = [];
   let offset = 0;
   let size = 0;

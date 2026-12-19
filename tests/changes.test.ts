@@ -1,10 +1,11 @@
+import { defaults } from "../src/settings";
 import { expect, test } from "bun:test";
 import { chmod, link, mkdir, mkdtempDisposable, readFile, readdir, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { changeFiles, edit } from "../src/changes";
 
 function context(root: string) {
-  return { root, workspaceIsolation: true, maxFileBytes: 1024, maxOutputBytes: 1024, signal: new AbortController().signal };
+  return { root, ...defaults, maxFileBytes: 1024, maxOutputBytes: 1024, signal: new AbortController().signal };
 }
 
 test("write requires explicit overwrite and edit is unique, literal and mode preserving", async () => {

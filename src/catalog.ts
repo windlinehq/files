@@ -11,11 +11,6 @@ const path = { type: "string", minLength: 1, maxLength: 4096, pattern: "^[^\\u00
 const line = { type: "integer", minimum: 1, maximum: 100000000 };
 const text = { type: "string", maxLength: 8388608, pattern: "^[^\\u0000]*$" };
 const glob = { type: "string", minLength: 1, maxLength: 1024, description: "Glob relative to the search directory, e.g. **/*.ts." };
-const discovery = {
-  path, hidden: { type: "boolean", description: "Include dotfiles and hidden directories (default false)." },
-  limit: { type: "integer", minimum: 1, maximum: 1000, description: "Maximum results (default 100)." },
-};
-
 export const catalog = new Map<string, {
   spec: ToolSpec;
   validate: (input: unknown) => input is Record<string, unknown>;
@@ -35,16 +30,16 @@ function tool<T>(
   catalog.set(name, { spec, validate: ajv.compile<Record<string, unknown>>(inputSchema), execute: (input, ctx) => execute(input as T, ctx) });
 }
 
-tool("read", "Read numbered UTF-8 lines (1-based, inclusive, default 2000 lines) or a PNG, JPEG, GIF or WebP image.",
+tool("read", "Read numbered UTF-8 lines (1-based, inclusive, configurable default length) or a PNG, JPEG, GIF or WebP image.",
   ["read", "image"], ["path"], { path, startLine: line, endLine: line }, read);
 
 type DiscoveryInput = Parameters<typeof discover>[1];
 tool<DiscoveryInput>("list", "List immediate directory entries. Defaults to the project root.",
-  ["read", "directory"], [], discovery, (input, ctx) => discover("list", input, ctx));
+  ["read", "directory"], [], { path }, (input, ctx) => discover("list", input, ctx));
 tool<DiscoveryInput>("glob", "Find files by glob pattern, recursively from path or the project root.",
-  ["read", "find"], ["pattern"], { ...discovery, pattern: glob }, (input, ctx) => discover("glob", input, ctx));
+  ["read", "find"], ["pattern"], { path, pattern: glob }, (input, ctx) => discover("glob", input, ctx));
 tool<DiscoveryInput>("search", "Find literal text in files. Returns paths, line numbers and matching lines.",
-  ["read", "grep", "search"], ["pattern"], { ...discovery, glob,
+  ["read", "grep", "search"], ["pattern"], { path, glob,
     pattern: { type: "string", minLength: 1, maxLength: 4096, pattern: "^[^\\r\\n\\u0000]+$" },
     caseSensitive: { type: "boolean", description: "Match case exactly (default true)." },
   }, (input, ctx) => discover("search", input, ctx));

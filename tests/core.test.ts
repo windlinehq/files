@@ -56,6 +56,9 @@ test("Core routes all seven tools and persists live settings in a disposable Win
       const external = "../shared";
       const file = join(home, "shared", "file.txt");
       if (restart) {
+        expect(await invoke("read", { path: ".local" })).toBe("1\tfirst\n[more lines available from line 2]");
+        expect(await invoke("read", { path: ".local", endLine: 2 })).toBe("1\tfirst\n2\tsecond");
+        expect(await invoke("list", {})).not.toContain(".local");
         expect(await invoke("read", { path: file })).toBe("1\tpatched");
         const cleared = await settings("change", {
           ...opened, mode: "live", inputId: "workspaceIsolation", op: "clear",
@@ -111,7 +114,17 @@ test("Core routes all seven tools and persists live settings in a disposable Win
       const changed = await settings("change", {
         ...unlocked, mode: "live", inputId: "maxOutputBytes", op: "set", value: 256,
       });
-      await settings("save", changed);
+      await writeFile(join(workspaceDir, ".local"), "first\nsecond");
+      expect(await invoke("list", {})).toContain(".local");
+      const length = await settings("change", {
+        ...changed, mode: "live", inputId: "defaultReadLines", op: "set", value: 1,
+      });
+      const patterns = await settings("change", {
+        ...length, mode: "configured", inputId: "ignorePatterns", op: "set", value: [".local"],
+      });
+      expect(await invoke("search", { pattern: "second" })).toContain(".local");
+      await settings("save", patterns);
+      expect(await invoke("search", { pattern: "second" })).not.toContain(".local");
       expect(await invoke("read", { path })).toContain("truncated");
     } finally {
       await core.stop();

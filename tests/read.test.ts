@@ -1,3 +1,4 @@
+import { defaults } from "../src/settings";
 import { expect, test } from "bun:test";
 import { mkdtempDisposable, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -6,7 +7,7 @@ import { bounded, resolvePath } from "../src/workspace";
 
 test("read numbers inclusive lines, caps UTF-8 text, and detects binary data and images", async () => {
   await using dir = await mkdtempDisposable(join(import.meta.dir, "read-"));
-  const ctx = { root: dir.path, workspaceIsolation: true, signal: new AbortController().signal, maxOutputBytes: 256, maxFileBytes: 1024 };
+  const ctx = { root: dir.path, ...defaults, signal: new AbortController().signal, maxOutputBytes: 256, maxFileBytes: 1024 };
   const path = "file";
   const file = join(dir.path, path);
   await writeFile(file, "a\r\nb\r\nc\r\n");

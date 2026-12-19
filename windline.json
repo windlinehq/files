@@ -12,6 +12,11 @@
     "type": "object",
     "properties": {
       "workspaceIsolation": { "type": "boolean" },
+      "defaultReadLines": { "type": "integer", "minimum": 1, "maximum": 100000000 },
+      "ignorePatterns": {
+        "type": "array", "uniqueItems": true,
+        "items": { "type": "string", "minLength": 1, "maxLength": 1024 }
+      },
       "maxOutputBytes": { "type": "integer", "minimum": 256, "maximum": 1048576 },
       "maxFileBytes": { "type": "integer", "minimum": 1024, "maximum": 8388608 }
     },

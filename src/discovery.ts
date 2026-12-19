@@ -1,48 +1,23 @@
-import { lstat, opendir } from "node:fs/promises";
+import { lstat, readdir } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
 import { decodeText, readBytes, resolvePath, type FileContext } from "./workspace";
 
-const MAX_LIMIT = 1_000;
-const MAX_SCAN_ENTRIES = 20_000;
-const MAX_SCAN_DIRECTORIES = 2_000;
-const MAX_SEARCH_BYTES = 32 * 1024 * 1024;
 const MAX_MATCH_LINE_CHARS = 500;
-const GENERATED_DIRECTORIES = new Set([
-  ".cache",
-  ".git",
-  ".gradle",
-  ".hg",
-  ".mypy_cache",
-  ".next",
-  ".nuxt",
-  ".pnpm-store",
-  ".pytest_cache",
-  ".svn",
-  ".terraform",
-  ".turbo",
-  ".venv",
-  "__pycache__",
-  "bower_components",
-  "build",
-  "coverage",
-  "dist",
-  "node_modules",
-  "out",
-  "target",
-  "vendor",
-  "venv",
-]);
 
 type DiscoveryInput = {
   path?: string;
   pattern?: string;
   glob?: string;
   caseSensitive?: boolean;
-  hidden?: boolean;
-  limit?: number;
 };
 
-type ScanFile = { absolutePath: string; relativePath: string; sizeBytes: number };
+export function ignoreGlobs(patterns: string[]): Bun.Glob[] {
+  return patterns.map(pattern => {
+    const name = pattern.replace(/\/$/, "");
+    if (!name.trim() || name.includes("\0") || name.includes("\\")) throw new Error("Use relative patterns with forward slashes.");
+    return makeGlob(name.includes("/") ? name : "**/" + name);
+  });
+}
 
 export async function discover(
   name: "list" | "glob" | "search",
@@ -51,49 +26,52 @@ export async function discover(
 ): Promise<string> {
   ctx.signal.throwIfAborted();
   const start = await resolvePath(ctx, input.path || ".");
-  const startStat = await lstat(start);
-  if (!startStat.isDirectory()) throw new Error("Discovery path must be a directory.");
+  if (!(await lstat(start)).isDirectory()) throw new Error("Discovery path must be a directory.");
 
-  const limit = normalizeLimit(input.limit);
-  if (name === "list") return listDirectory(start, input.hidden ?? false, limit, ctx);
-
-  const pattern = input.pattern;
-  if (!pattern) throw new Error(name === "glob" ? "glob requires a pattern." : "search requires a pattern.");
-
+  const pattern = input.pattern ?? "";
+  if (name !== "list" && !pattern) throw new Error(name + " requires a pattern.");
   const fileGlob = name === "glob" ? makeGlob(pattern) : input.glob ? makeGlob(input.glob) : undefined;
   const needle = input.caseSensitive === false ? pattern.toLowerCase() : pattern;
-  const records: Array<Record<string, string | number>> = [];
-  let bytesRead = 0;
+  const lines: string[] = [];
   let skippedFiles = 0;
-  const scan = await scanFiles(start, input.hidden ?? false, ctx, async (file) => {
-    const matchPath = relative(start, file.absolutePath).split(sep).join("/");
-    if (fileGlob && !fileGlob.match(matchPath)) return false;
-
-    if (name === "glob") {
-      records.push({ path: file.relativePath, sizeBytes: file.sizeBytes });
-      return records.length > limit;
+  let size = 0;
+  // Retain whole JSON records and stop walking once the response is full.
+  function append(record: object): boolean {
+    const line = JSON.stringify(record);
+    size += Buffer.byteLength(line) + (lines.length ? 1 : 0);
+    if (size <= ctx.maxOutputBytes) {
+      lines.push(line);
+      return true;
     }
+    const note = JSON.stringify({ truncated: true, reason: "maxOutputBytes" });
+    size -= Buffer.byteLength(line);
+    while (lines.length && size + note.length > ctx.maxOutputBytes) {
+      size -= Buffer.byteLength(lines.pop()!) + 1;
+    }
+    lines.push(note);
+    return false;
+  }
 
-    const remainingBytes = MAX_SEARCH_BYTES - bytesRead;
-    if (file.sizeBytes > ctx.maxFileBytes || remainingBytes <= 0 || file.sizeBytes > remainingBytes) {
-      skippedFiles++;
-      return false;
+  for await (const file of scan(start, name !== "list", ctx)) {
+    const { path, absolutePath, sizeBytes } = file;
+    if (name === "list") {
+      if (!append({ path, type: sizeBytes === undefined ? "directory" : "file", sizeBytes })) return lines.join("\n");
+      continue;
+    }
+    if (fileGlob && !fileGlob.match(relative(start, absolutePath).split(sep).join("/"))) continue;
+    if (name === "glob") {
+      if (!append({ path, sizeBytes })) return lines.join("\n");
+      continue;
     }
 
     let text: string;
     try {
-      const read = await readBytes(file.absolutePath, {
-        ...ctx,
-        maxFileBytes: Math.min(ctx.maxFileBytes, remainingBytes),
-      });
-      bytesRead += read.bytes.byteLength;
-      text = decodeText(read.bytes);
+      text = decodeText((await readBytes(absolutePath, ctx)).bytes);
     } catch {
       ctx.signal.throwIfAborted();
       skippedFiles++;
-      return false;
+      continue;
     }
-
     let lineStart = 0;
     let lineNumber = 1;
     while (lineStart <= text.length) {
@@ -104,155 +82,60 @@ export async function discover(
       if (line.endsWith("\r")) line = line.slice(0, -1);
       const comparable = input.caseSensitive === false ? line.toLowerCase() : line;
       const match = comparable.indexOf(needle);
-      if (match >= 0) {
-        records.push({ path: file.relativePath, line: lineNumber, text: excerpt(line, match) });
-        if (records.length > limit) return true;
-      }
+      if (match >= 0 && !append({ path, line: lineNumber, text: excerpt(line, match) })) return lines.join("\n");
       if (newline < 0) break;
       lineStart = newline + 1;
       lineNumber++;
     }
-    return false;
-  });
-
-  const note: Record<string, number | string | boolean> = {};
-  if (skippedFiles) note.skippedFiles = skippedFiles;
-  if (scan.truncated || records.length > limit) {
-    note.truncated = true;
-    note.reason = scan.truncated ? "scan_limit" : "limit";
-  }
-  return formatRecords(records.slice(0, limit), Object.keys(note).length ? note : undefined);
-}
-
-async function listDirectory(
-  directory: string,
-  includeHidden: boolean,
-  limit: number,
-  ctx: FileContext,
-): Promise<string> {
-  const entries: Array<Record<string, string | number>> = [];
-  let truncated = false;
-  let visited = 0;
-  const handle = await opendir(directory);
-  for await (const entry of handle) {
-    ctx.signal.throwIfAborted();
-    visited++;
-    if (visited > MAX_SCAN_ENTRIES) {
-      truncated = true;
-      break;
-    }
-    if (!includeHidden && entry.name.startsWith(".")) continue;
-    if (entry.isSymbolicLink()) continue;
-
-    const absolutePath = resolve(directory, entry.name);
-    const path = relative(ctx.root, absolutePath).split(sep).join("/") || ".";
-    let safePath: string;
-    try {
-      safePath = await resolvePath(ctx, path);
-    } catch {
-      continue;
-    }
-    let metadata;
-    try {
-      metadata = await lstat(safePath);
-    } catch (error) {
-      if (isSkippableFilesystemError(error)) continue;
-      throw error;
-    }
-    if (metadata.isSymbolicLink()) continue;
-    if (metadata.isDirectory()) entries.push({ path, type: "directory" });
-    else if (metadata.isFile()) entries.push({ path, type: "file", sizeBytes: metadata.size });
   }
 
-  entries.sort((a, b) => compareText(String(a.path), String(b.path)));
-  const output = entries.slice(0, limit);
-  const needsNote = truncated || entries.length > limit;
-  return formatRecords(output, needsNote ? { truncated: true, reason: truncated ? "scan_limit" : "limit" } : undefined);
+  if (skippedFiles) append({ skippedFiles });
+  return lines.length ? lines.join("\n") : "No results found.";
 }
 
-async function scanFiles(
-  start: string,
-  includeHidden: boolean,
-  ctx: FileContext,
-  visit: (file: ScanFile) => Promise<boolean>,
-): Promise<{ truncated: boolean }> {
+async function* scan(start: string, recursive: boolean, ctx: FileContext) {
+  const ignored = ignoreGlobs(ctx.ignorePatterns);
   const stack = [start];
-  const visitedDirectories = new Set<string>();
-  let entriesScanned = 0;
-  let directoriesScanned = 0;
-
-  while (stack.length > 0) {
+  while (stack.length) {
     ctx.signal.throwIfAborted();
     const directory = stack.pop()!;
-    const directoryRelative = relative(ctx.root, directory).split(sep).join("/") || ".";
-    let safeDirectory: string;
+    let children;
     try {
-      safeDirectory = await resolvePath(ctx, directoryRelative);
-    } catch {
-      continue;
-    }
-    if (visitedDirectories.has(safeDirectory)) continue;
-    visitedDirectories.add(safeDirectory);
-    directoriesScanned++;
-    if (directoriesScanned > MAX_SCAN_DIRECTORIES) return { truncated: true };
-
-    let handle;
-    try {
-      handle = await opendir(safeDirectory);
+      const safe = await resolvePath(ctx, directory);
+      children = await readdir(safe, { withFileTypes: true });
     } catch (error) {
-      if (isSkippableFilesystemError(error)) continue;
+      if (directory !== start && isSkippableFilesystemError(error)) continue;
       throw error;
     }
-
-    let reachedLimit = false;
-    const children: Array<{ name: string; absolutePath: string }> = [];
-    for await (const entry of handle) {
-      ctx.signal.throwIfAborted();
-      entriesScanned++;
-      if (entriesScanned > MAX_SCAN_ENTRIES) {
-        reachedLimit = true;
-        break;
-      }
-      if (!includeHidden && entry.name.startsWith(".")) continue;
-      if (entry.isSymbolicLink()) continue;
-      children.push({ name: entry.name, absolutePath: resolve(safeDirectory, entry.name) });
-    }
     children.sort((a, b) => compareText(a.name, b.name));
-
-    const nextDirectories: string[] = [];
+    const directories: string[] = [];
     for (const child of children) {
       ctx.signal.throwIfAborted();
-      const childRelative = relative(ctx.root, child.absolutePath).split(sep).join("/");
-      let safeChild: string;
+      if (child.isSymbolicLink()) continue;
+      const path = relative(ctx.root, resolve(directory, child.name)).split(sep).join("/");
+      if (ignored.some(glob => glob.match(path) || (child.isDirectory() && glob.match(path + "/")))) continue;
+      let absolutePath;
       try {
-        safeChild = await resolvePath(ctx, childRelative);
+        absolutePath = await resolvePath(ctx, path);
       } catch {
         continue;
       }
       let metadata;
       try {
-        metadata = await lstat(safeChild);
+        metadata = await lstat(absolutePath);
       } catch (error) {
         if (isSkippableFilesystemError(error)) continue;
         throw error;
       }
-      if (metadata.isSymbolicLink()) continue;
       if (metadata.isDirectory()) {
-        if (!GENERATED_DIRECTORIES.has(child.name.toLowerCase())) nextDirectories.push(safeChild);
-        continue;
+        if (recursive) directories.push(absolutePath);
+        else yield { absolutePath, path, sizeBytes: undefined };
+      } else if (metadata.isFile()) {
+        yield { absolutePath, path, sizeBytes: metadata.size };
       }
-      if (!metadata.isFile()) continue;
-      const file: ScanFile = {
-        absolutePath: safeChild,
-        relativePath: childRelative,
-        sizeBytes: metadata.size,
-      };
-      if (await visit(file)) return { truncated: false };
     }
-    if (reachedLimit) return { truncated: true };
-    for (let index = nextDirectories.length - 1; index >= 0; index--) stack.push(nextDirectories[index]!);
+    for (let i = directories.length - 1; i >= 0; i--) stack.push(directories[i]!);
   }
-  return { truncated: false };
 }
 
 function makeGlob(pattern: string): Bun.Glob {
@@ -265,25 +148,11 @@ function makeGlob(pattern: string): Bun.Glob {
   return new Bun.Glob(pattern);
 }
 
-function normalizeLimit(value: number | undefined): number {
-  if (value === undefined || !Number.isFinite(value)) return 100;
-  return Math.max(1, Math.min(MAX_LIMIT, Math.trunc(value)));
-}
-
 function excerpt(line: string, match: number): string {
   if (line.length <= MAX_MATCH_LINE_CHARS) return line;
   const start = Math.max(0, Math.min(match - 80, line.length - MAX_MATCH_LINE_CHARS));
   const end = start + MAX_MATCH_LINE_CHARS;
   return (start ? "…" : "") + line.slice(start, end) + (end < line.length ? "…" : "");
-}
-
-function formatRecords(
-  entries: Array<Record<string, string | number>>,
-  note?: Record<string, string | number | boolean>,
-): string {
-  const lines = entries.map((entry) => JSON.stringify(entry));
-  if (note) lines.push(JSON.stringify(note));
-  return lines.length > 0 ? lines.join("\n") : "No results found.";
 }
 
 function isSkippableFilesystemError(error: unknown): boolean {

@@ -32,10 +32,12 @@ Install only with trusted plugins and workspaces. Agent handles tool approvals. 
 Agent can show `read`, `search` and `edit` immediately. Discover the other four with `tool_search`, or use `tool_call` with a qualified name.
 
 ```json
-{"name":"windline-files/glob","arguments":{"path":"src","pattern":"**/*.ts","limit":25}}
+{"name":"windline-files/glob","arguments":{"path":"src","pattern":"**/*.ts"}}
 ```
 
-`list`, `glob` and `search` take an optional directory `path` (default project root), `hidden` (default false) and `limit` (default 100, maximum 1,000). Paths in results are project-relative. Glob patterns are relative to the selected directory. Recursive scans skip common dependency and build directories such as `node_modules`, `dist` and `target`. Select one explicitly with `path` to search it. Scans visit up to 20,000 entries and 2,000 directories. Search reads up to 32 MiB and skips binary, unreadable and oversized files.
+`list`, `glob` and `search` take an optional directory `path` (default project root). All include hidden files, generated directories and files listed in `.gitignore`. Results have no count limit. The text byte budget still applies. Incomplete results end with a JSON record stating `"truncated":true` and the reason. Search skips binary, unreadable and oversized files.
+
+Glob patterns are relative to the selected directory. Returned paths and **Ignore patterns** are project-relative. The ignore list starts empty. Names such as `node_modules` and `*.tmp` match anywhere. Use `src/generated/**` for a subtree. Ignore patterns filter discovery only. Direct reads and edits still work.
 
 ## Patches
 
@@ -64,9 +66,11 @@ Files validates every change before staging replacements. Patches can touch up t
 workspaceIsolation = true
 maxFileBytes = 2097152
 maxOutputBytes = 32768
+defaultReadLines = 2000
+ignorePatterns = []
 ```
 
-The byte limits apply per file (1,024 to 8,388,608 bytes) and per text result (256 to 1,048,576 bytes). The file limit applies even to line ranges and bounds image bytes before base64 encoding. Image display depends on the inference provider. Live overrides persist in plugin data. Clearing an override restores its startup value. The settings permissions are `settings.providers.windline-files.read` and `settings.providers.windline-files.write`.
+The byte limits apply per file (1,024 to 8,388,608 bytes) and per text result (256 to 1,048,576 bytes). The file limit applies even to line ranges and bounds image bytes before base64 encoding. Image display depends on the inference provider. **Default read length** controls the number of lines when a read omits `endLine`. Save edits to **Ignore patterns** together. Other controls apply immediately. Overrides persist in plugin data. Clearing an override restores its startup value. The settings permissions are `settings.providers.windline-files.read` and `settings.providers.windline-files.write`.
 
 Cancellation and deadlines are cooperative. Calls have a 60-second cap. Files keeps metadata for active calls and the last 64 completed calls in memory, with inputs redacted and results omitted. Use unique call IDs. Other callers need `tools.runs.read` to inspect a run or `tools.runs.manage` to cancel one.
 

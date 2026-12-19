@@ -1,3 +1,4 @@
+import { defaults } from "../src/settings";
 import { expect, test } from "bun:test";
 import type { PluginContext, ToolInvocationRequest } from "@windline/sdk";
 import { mkdtempDisposable, readFile } from "node:fs/promises";
@@ -13,7 +14,7 @@ function provider(workspaceIsolation = true) {
     permissions: { check: ({ principal }: { principal: string }) => ({ allowed: principal === admin.caller }) },
     tokens: { verifyDelegation: () => ({ userId: "verified" }) },
   } as unknown as PluginContext;
-  return tools(context, { current: () => ({ workspaceIsolation, maxOutputBytes: 256, maxFileBytes: 1024 }) });
+  return tools(context, { current: () => ({ ...defaults, workspaceIsolation, maxOutputBytes: 256, maxFileBytes: 1024 }) });
 }
 
 test("schemas reject unexpected fields, invalid ranges, missing workspace and bad delegation", async () => {
@@ -26,7 +27,7 @@ test("schemas reject unexpected fields, invalid ranges, missing workspace and ba
     { workspaceDir: undefined }, { workspaceDir: "." }, { timeoutMs: -1 },
     { name: "write", input: { path: "a", content: "a", overwrite: "true" } },
     { name: "edit", input: { path: "a", oldText: "", newText: "b" } },
-    { name: "glob", input: {} }, { name: "list", input: { limit: 1001 } },
+    { name: "glob", input: {} }, { name: "list", input: { limit: 1 } }, { name: "search", input: { pattern: "x", hidden: false } },
     { name: "search", input: { pattern: "x\ny" } },
     { name: "apply_patch", input: { patch: "" } },
   ];

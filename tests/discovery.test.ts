@@ -1,3 +1,4 @@
+import { defaults } from "../src/settings";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -14,7 +15,7 @@ describe("discover", () => {
     root = await realpath(tempDirectory);
     ctx = {
       root,
-      workspaceIsolation: true,
+      ...defaults,
       maxOutputBytes: 16_384,
       maxFileBytes: 4_096,
       signal: new AbortController().signal,
@@ -25,7 +26,7 @@ describe("discover", () => {
     await rm(tempDirectory, { recursive: true, force: true });
   });
 
-  it("lists immediate entries, sorts them, and omits hidden entries and symlinks by default", async () => {
+  it("lists immediate entries, sorts them, and includes hidden entries but omits symlinks", async () => {
     await writeFile(join(root, "z.txt"), "z");
     await writeFile(join(root, "a.txt"), "abc");
     await writeFile(join(root, ".secret"), "hidden");
@@ -34,17 +35,15 @@ describe("discover", () => {
 
     const entries = parseRecords(await discover("list", {}, ctx));
     expect(entries).toEqual([
+      { path: ".secret", type: "file", sizeBytes: 6 },
       { path: "a.txt", type: "file", sizeBytes: 3 },
       { path: "folder", type: "directory" },
       { path: "z.txt", type: "file", sizeBytes: 1 },
     ]);
 
-    const withHidden = parseRecords(await discover("list", { hidden: true }, ctx));
-    expect(withHidden.map((entry) => entry.path)).toContain(".secret");
-    expect(withHidden.map((entry) => entry.path)).not.toContain("linked.txt");
   });
 
-  it("matches glob patterns under path and skips hidden and generated directories by default", async () => {
+  it("matches glob patterns under path and includes hidden and generated directories by default", async () => {
     await mkdir(join(root, "src", "nested"), { recursive: true });
     await mkdir(join(root, "node_modules", "pkg"), { recursive: true });
     await mkdir(join(root, ".hidden"), { recursive: true });
@@ -54,8 +53,14 @@ describe("discover", () => {
     await writeFile(join(root, "node_modules", "pkg", "generated.ts"), "generated");
     await writeFile(join(root, ".hidden", "secret.ts"), "secret");
 
+    await writeFile(join(root, ".gitignore"), "node_modules/\n.hidden/");
     const entries = parseRecords(await discover("glob", { pattern: "**/*.ts" }, ctx));
-    expect(entries.map((entry) => entry.path)).toEqual(["src/main.ts", "src/nested/util.ts"]);
+    expect(entries.map((entry) => entry.path)).toEqual([
+      ".hidden/secret.ts", "node_modules/pkg/generated.ts", "src/main.ts", "src/nested/util.ts",
+    ]);
+    const filtered = { ...ctx, ignorePatterns: ["node_modules", "src/nested/**"] };
+    expect(parseRecords(await discover("glob", { pattern: "**/*.ts" }, filtered)).map(e => e.path))
+      .toEqual([".hidden/secret.ts", "src/main.ts"]);
 
     const scoped = parseRecords(await discover("glob", { path: "src", pattern: "**/*.ts" }, ctx));
     expect(scoped.map((entry) => entry.path)).toEqual(["src/main.ts", "src/nested/util.ts"]);
@@ -82,20 +87,22 @@ describe("discover", () => {
       .toBe("No results found.");
   });
 
-  it("caps search results at the requested limit", async () => {
-    await writeFile(join(root, "a.txt"), "hit\nhit\n");
-
-    const entries = parseRecords(await discover("search", { pattern: "hit", limit: 1 }, ctx));
-    expect(entries).toEqual([{ path: "a.txt", line: 1, text: "hit" }, { truncated: true, reason: "limit" }]);
+  it("returns more than a thousand matches and preserves complete records within a byte budget", async () => {
+    await writeFile(join(root, "a.txt"), "hit\n".repeat(1001));
+    const all = await discover("search", { pattern: "hit" }, { ...ctx, maxOutputBytes: 100000 });
+    expect(parseRecords(all)).toHaveLength(1001);
+    const small = await discover("search", { pattern: "hit" }, { ...ctx, maxOutputBytes: 256 });
+    expect(Buffer.byteLength(small)).toBeLessThanOrEqual(256);
+    expect(parseRecords(small).at(-1)).toEqual({ truncated: true, reason: "maxOutputBytes" });
   });
 
-  it("keeps the match visible in long lines and marks incomplete globs", async () => {
+  it("keeps the match visible in long lines", async () => {
     await writeFile(join(root, "a.txt"), "x".repeat(900) + "needle");
     await writeFile(join(root, "b.txt"), "ordinary text");
     const entries = parseRecords(await discover("search", { pattern: "needle" }, ctx));
     expect(entries[0].text).toContain("needle");
-    const glob = parseRecords(await discover("glob", { pattern: "*.txt", limit: 1 }, ctx));
-    expect(glob[1]).toEqual({ truncated: true, reason: "limit" });
+    const glob = parseRecords(await discover("glob", { pattern: "*.txt" }, ctx));
+    expect(glob).toHaveLength(2);
   });
 
   it("skips files larger than maxFileBytes", async () => {
