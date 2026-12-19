@@ -1,6 +1,6 @@
 # @windline/files
 
-Windline Files provides `tools@1` and `settings@1` for working with local project files. It uses the published `@windline/sdk` 0.2.0.
+Windline Files provides `tools@1` and `settings@1` for working with local project files. It uses the published `@windline/sdk` 0.2.1.
 
 ## Install
 
