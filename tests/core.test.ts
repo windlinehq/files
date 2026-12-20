@@ -38,7 +38,8 @@ test("Core routes all eight tools and persists live config in a disposable Windl
       const userId = "tester";
       if (!restart) {
         core.permissions.createUser(userId);
-        for (const permission of ["read", "write"]) {
+        core.permissions.attachPrincipal("plugin:test-client", userId);
+        for (const permission of ["read", "write", "override"]) {
           core.permissions.grantUserPermission(userId, "config.plugins." + name + "." + permission);
         }
       }
@@ -81,6 +82,26 @@ test("Core routes all eight tools and persists live config in a disposable Windl
       expect(specs.filter(t => !t.deferred).map(t => t.name)).toEqual(["read", "search", "edit", "attach"]);
       expect(await call("listTools", { tags: ["patch"] })).toEqual([specs[6]]);
       expect(await call("getTool", "read")).toEqual(specs[0]);
+
+      const scopedFile = "scoped-config.txt";
+      await writeFile(join(workspaceDir, scopedFile), "one\ntwo\nthree");
+      const shortRead = await ctx.config.createContext({ id: "files-short-read" });
+      await shortRead.patch(name, { defaultReadLines: 1 });
+      const mediumRead = await ctx.config.createContext({ id: "files-medium-read" });
+      await mediumRead.patch(name, { defaultReadLines: 2 });
+      const readScoped = () => invoke("read", { path: scopedFile });
+      const [shortResult, mediumResult] = await Promise.all([
+        ctx.config.run([shortRead], readScoped),
+        ctx.config.run([mediumRead], readScoped),
+      ]);
+      expect(shortResult).toBe("1\tone\n[more lines available from line 2]");
+      expect(mediumResult).toBe("1\tone\n2\ttwo\n[more lines available from line 3]");
+      expect(await ctx.config.run([shortRead], readScoped)).toBe(shortResult);
+      expect(await readScoped()).toBe("1\tone\n2\ttwo\n3\tthree");
+      const isolation = await ctx.config.createContext({ id: "files-isolation" });
+      await expect(isolation.patch(name, { workspaceIsolation: false }))
+        .rejects.toThrow("does not allow contextual overrides");
+
       const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
       await writeFile(join(workspaceDir, "image.png"), Buffer.from(data, "base64"));
       expect(await call("invokeTool", {

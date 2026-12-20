@@ -1,8 +1,22 @@
 import { expect, test } from "bun:test";
 import type { ConfigRecord } from "@windline/sdk";
+import { readFileSync } from "node:fs";
 import { mkdtempDisposable, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { defaults, filesConfig, validateConfig, workspaceIsolationFallback } from "../src/config";
+
+test("only the default read length accepts contextual overrides", () => {
+  const manifest = JSON.parse(readFileSync(join(import.meta.dir, "../windline.json"), "utf8")) as {
+    config: { properties: Record<string, { "x-windline"?: Record<string, unknown> }> };
+  };
+  const contextual = Object.entries(manifest.config.properties)
+    .filter(([, field]) => field["x-windline"]?.contextual === true)
+    .map(([key]) => key);
+  expect(contextual).toEqual(["defaultReadLines"]);
+  for (const key of ["workspaceIsolation", "ignorePatterns", "maxFileBytes", "maxAttachmentBytes", "maxOutputBytes"]) {
+    expect(manifest.config.properties[key]?.["x-windline"]?.contextual).toBeUndefined();
+  }
+});
 
 test("config defaults preserve the workspace isolation install fallback", async () => {
   await using temp = await mkdtempDisposable(join(import.meta.dir, "config-defaults-"));

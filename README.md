@@ -78,6 +78,8 @@ ignorePatterns = []
 
 `maxAttachmentBytes` (1,024 to 52,428,800 bytes) limits each file sent with `attach`, before base64 encoding. For example, `31457280` allows 30 MiB per file. The 50 MiB total per call still applies. `maxFileBytes` (1,024 to 8,388,608 bytes) controls regular reads and edits, including line ranges and image reads. `maxOutputBytes` (256 to 1,048,576 bytes) limits text results. Image display depends on the inference provider. **Default read length** controls the number of lines when a read omits `endLine`. **Ignore patterns** filter `list`, `glob` and `search`; invalid patterns are rejected before configuration is saved.
 
+`defaultReadLines` also supports scoped config contexts through `context.config.run(...)`. The value applies to tool calls inside that run and does not change `config.toml`.
+
 Files declares `config.plugins.windline-files.read` and `config.plugins.windline-files.write` for users who manage these fields. It adds no file access permission nodes.
 
 Cancellation and deadlines are cooperative. Calls have a 60-second cap. Files keeps metadata for active calls and the last 64 completed calls in memory, with inputs redacted and results omitted. Use unique call IDs. Other callers need `tools.runs.read` to inspect a run or `tools.runs.manage` to cancel one.

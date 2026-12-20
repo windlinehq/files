@@ -22,7 +22,7 @@
         "description": "Maximum number of lines returned when read omits endLine.",
         "type": "integer", "minimum": 1, "maximum": 100000000,
         "default": 2000,
-        "x-windline": { "editable": true, "live": true, "group": "Limits", "unit": "lines" }
+        "x-windline": { "editable": true, "live": true, "contextual": true, "group": "Limits", "unit": "lines" }
       },
       "ignorePatterns": {
         "title": "Ignore patterns",
