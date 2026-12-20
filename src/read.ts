@@ -3,10 +3,14 @@ import type { ToolResultPart } from "@windline/sdk";
 import { bounded, decodeText, readBytes, resolvePath, type FileContext } from "./workspace";
 
 function imageType(bytes: Buffer) {
-  if (bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) return "image/png";
-  if (bytes.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex"))) return "image/jpeg";
-  if (/^GIF8[79]a/.test(bytes.toString("latin1", 0, 6))) return "image/gif";
-  if (bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WEBP") return "image/webp";
+  const len = bytes.length;
+  if (len >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+      && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) return "image/png";
+  if (len >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (len >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38
+      && (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) return "image/gif";
+  if (len >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+      && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return "image/webp";
 }
 
 export async function read(
@@ -35,7 +39,8 @@ export async function read(
     const newline = text.indexOf("\n", offset);
     const end = newline < 0 ? text.length : newline;
     if (number >= first) {
-      const line = number + "\t" + text.slice(offset, end).replace(/\r$/, "");
+      const lineEnd = end > offset && text.charCodeAt(end - 1) === 13 ? end - 1 : end;
+      const line = number + "\t" + text.slice(offset, lineEnd);
       lines.push(line);
       size += Buffer.byteLength(line) + 1;
       if (size > ctx.maxOutputBytes + 1) break;
@@ -47,16 +52,20 @@ export async function read(
 }
 
 export async function attach({ paths }: { paths: string[] }, ctx: FileContext) {
-  const attachments = [];
-  let total = 0;
-  for (const path of paths) {
+  const loaded = await Promise.all(paths.map(async (path) => {
     const target = await resolvePath(ctx, path);
     const { bytes } = await readBytes(target, ctx, ctx.maxAttachmentBytes);
+    return { target, bytes };
+  }));
+  let total = 0;
+  for (const { bytes } of loaded) {
     total += bytes.length;
     if (total > 50 * 1024 * 1024) throw new Error("Attachments exceed 50 MiB in total.");
-    const mimeType = imageType(bytes) ?? (Bun.file(target).type.split(";")[0] || "application/octet-stream");
-    attachments.push({ name: basename(target), mimeType, data: bytes.toString("base64") });
   }
+  const attachments = loaded.map(({ target, bytes }) => {
+    const mimeType = imageType(bytes) ?? (Bun.file(target).type.split(";")[0] || "application/octet-stream");
+    return { name: basename(target), mimeType, data: bytes.toString("base64") };
+  });
   const text = bounded("Attached " + attachments.map(f => JSON.stringify(f.name)).join(", "), ctx.maxOutputBytes);
   return { content: [{ type: "text" as const, text }], attachments };
 }

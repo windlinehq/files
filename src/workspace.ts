@@ -1,7 +1,10 @@
-import { constants } from "node:fs";
+import { constants, type Stats } from "node:fs";
 import { lstat, open, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import type { FilesConfig } from "./config";
+
+const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const utf8Encoder = new TextEncoder();
 
 export interface FileContext extends FilesConfig {
   root: string;
@@ -16,9 +19,9 @@ export async function workspaceRoot(workspaceDir: string) {
 }
 
 // Check every existing component, including dangling links and ancestors of new files.
-export async function resolvePath(
+export async function resolvePathWithStat(
   { root, workspaceIsolation }: Pick<FileContext, "root" | "workspaceIsolation">, path: string,
-): Promise<string> {
+): Promise<{ path: string; stat: Stats | undefined }> {
   if (!path || !path.isWellFormed() || path.includes("\0")) throw new Error("Invalid file path.");
   const target = resolve(root, path);
   let current = workspaceIsolation === false ? parse(target).root : root;
@@ -26,14 +29,22 @@ export async function resolvePath(
   if (isAbsolute(local) || local === ".." || local.startsWith(".." + sep)) {
     throw new Error("Path is outside the project workspace.");
   }
+  let finalStat: Stats | undefined;
   for (const part of local.split(sep)) {
     current = join(current, part);
     const info = await lstat(current, { throwIfNoEntry: false });
     if (!info) break;
     if (info.isSymbolicLink()) throw new Error("Symbolic links are not supported.");
     if (current !== target && !info.isDirectory()) throw new Error("Expected a directory.");
+    if (current === target) finalStat = info;
   }
-  return target;
+  return { path: target, stat: finalStat };
+}
+
+export async function resolvePath(
+  ctx: Pick<FileContext, "root" | "workspaceIsolation">, path: string,
+): Promise<string> {
+  return (await resolvePathWithStat(ctx, path)).path;
 }
 
 export async function readBytes(path: string, ctx: FileContext, maxBytes = ctx.maxFileBytes) {
@@ -43,7 +54,7 @@ export async function readBytes(path: string, ctx: FileContext, maxBytes = ctx.m
     const info = await file.stat();
     if (!info.isFile()) throw new Error("Expected a regular file.");
     if (info.size > maxBytes) throw new Error(`File exceeds ${maxBytes} bytes.`);
-    const bytes = Buffer.alloc(info.size + 1);
+    const bytes = Buffer.allocUnsafe(info.size + 1);
     let offset = 0;
     while (offset < bytes.length) {
       ctx.signal.throwIfAborted();
@@ -60,13 +71,13 @@ export async function readBytes(path: string, ctx: FileContext, maxBytes = ctx.m
 
 export function decodeText(bytes: Buffer) {
   if (bytes.includes(0)) throw new Error("Cannot process binary files as text.");
-  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  return utf8Decoder.decode(bytes);
 }
 
 export function bounded(text: string, limit: number) {
   if (Buffer.byteLength(text) <= limit) return text;
   const suffix = "\n[output truncated]";
   const bytes = new Uint8Array(limit - suffix.length);
-  const { written } = new TextEncoder().encodeInto(text, bytes);
+  const { written } = utf8Encoder.encodeInto(text, bytes);
   return Buffer.from(bytes.subarray(0, written)).toString() + suffix;
 }
