@@ -9,6 +9,30 @@ function failure(errorCode: NonNullable<ToolResult["errorCode"]>, text: string, 
   return { isError: true, errorCode, ...(cancelled && { cancelled }), content: [{ type: "text", text }] };
 }
 
+function snapshotInput(raw: unknown): unknown {
+  if (typeof raw === "function" || typeof raw === "symbol") throw new Error("Non-JSON input");
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const proto = Object.getPrototypeOf(raw);
+  if (proto !== Object.prototype && proto !== null) return structuredClone(raw);
+  const copy: Record<string, unknown> = {};
+  for (const key of Object.keys(raw)) {
+    const value = (raw as Record<string, unknown>)[key];
+    if (typeof value === "function" || typeof value === "symbol") throw new Error("Non-JSON value");
+    if (Array.isArray(value)) {
+      const cloned = new Array(value.length);
+      for (let i = 0; i < value.length; i++) {
+        const item = value[i];
+        if (typeof item === "function" || typeof item === "symbol") throw new Error("Non-JSON value");
+        cloned[i] = item;
+      }
+      copy[key] = cloned;
+    } else {
+      copy[key] = value;
+    }
+  }
+  return copy;
+}
+
 type Active = { controller: AbortController; done: Promise<void> };
 
 export function tools(context: PluginContext, workspaceIsolationFallback: boolean) {
@@ -47,7 +71,7 @@ export function tools(context: PluginContext, workspaceIsolationFallback: boolea
     }
     let input: unknown;
     try {
-      input = structuredClone(request.input);
+      input = snapshotInput(request.input);
     } catch {
       return invalid("Expected JSON input.");
     }

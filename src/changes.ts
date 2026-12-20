@@ -1,15 +1,17 @@
 import { createTwoFilesPatch } from "diff";
-import { link, lstat, mkdir, open, rename, unlink } from "node:fs/promises";
+import { link, mkdir, open, rename, unlink } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { parsePatch, type PatchChange } from "./patch";
-import { bounded, decodeText, readBytes, resolvePath, type FileContext } from "./workspace";
+import { bounded, decodeText, readBytes, resolvePath, resolvePathWithStat, type FileContext } from "./workspace";
 
 type Change = PatchChange | { kind: "write"; path: string; content: string; overwrite?: boolean };
 type Plan = {
   path: string;
   local: string;
   before?: string;
+  beforeBytes?: Buffer;
   after?: string;
+  afterBytes?: Buffer;
   mode?: number;
   temp?: string;
 };
@@ -32,7 +34,7 @@ async function prepare(changes: Change[], ctx: FileContext) {
   let bytes = 0;
   for (const change of changes) {
     ctx.signal.throwIfAborted();
-    const path = await resolvePath(ctx, change.path);
+    const { path, stat: existing } = await resolvePathWithStat(ctx, change.path);
     const local = relative(ctx.root, path);
     if (!local || path.split(sep).some(part => part.toLowerCase() === ".git")) {
       throw new Error("Cannot modify the workspace root or Git metadata.");
@@ -41,13 +43,13 @@ async function prepare(changes: Change[], ctx: FileContext) {
       throw new Error(`Duplicate or conflicting patch path: ${local}`);
     }
     const plan: Plan = { path, local };
-    const existing = await lstat(path, { throwIfNoEntry: false });
     if (existing) {
       if (!existing.isFile()) throw new Error(`Expected a regular file: ${local}`);
       if (change.kind === "add" || (change.kind === "write" && !change.overwrite)) {
         throw new Error(`${local} already exists. Use edit or explicitly set overwrite on write.`);
       }
       const file = await readBytes(path, ctx);
+      plan.beforeBytes = file.bytes;
       plan.before = decodeText(file.bytes);
       plan.mode = file.info.mode & 0o777;
       bytes += file.bytes.length;
@@ -58,9 +60,10 @@ async function prepare(changes: Change[], ctx: FileContext) {
       plan.after = change.kind === "update" ? change.apply(plan.before!) : change.content;
       if (plan.after === plan.before) throw new Error(`No changes to ${local}.`);
       if (plan.after.includes("\0") || !plan.after.isWellFormed()) throw new Error("Expected UTF-8 text.");
-      const size = Buffer.byteLength(plan.after);
-      if (size > ctx.maxFileBytes) throw new Error(`Result exceeds ${ctx.maxFileBytes} bytes.`);
-      bytes += size;
+      const afterBytes = Buffer.from(plan.after, "utf8");
+      if (afterBytes.length > ctx.maxFileBytes) throw new Error(`Result exceeds ${ctx.maxFileBytes} bytes.`);
+      plan.afterBytes = afterBytes;
+      bytes += afterBytes.length;
     }
     if (bytes > 16 * 1024 * 1024) throw new Error("Combined patch input and output exceeds 16 MiB.");
     plans.push(plan);
@@ -69,20 +72,28 @@ async function prepare(changes: Change[], ctx: FileContext) {
 }
 
 function describe(plans: Plan[], limit: number) {
-  let result = plans.map(p => {
+  const header = plans.map(p => {
     const action = p.before === undefined ? "Added" : p.after === undefined ? "Deleted" : "Updated";
-    return `${action} ${p.local} (${Buffer.byteLength(p.before ?? "")} -> ${Buffer.byteLength(p.after ?? "")} bytes)`;
+    const hasBom = p.beforeBytes !== undefined && p.beforeBytes.length >= 3
+      && p.beforeBytes[0] === 0xef && p.beforeBytes[1] === 0xbb && p.beforeBytes[2] === 0xbf;
+    const beforeSize = p.beforeBytes ? (hasBom ? p.beforeBytes.length - 3 : p.beforeBytes.length) : 0;
+    const afterSize = p.afterBytes ? p.afterBytes.length : 0;
+    return `${action} ${p.local} (${beforeSize} -> ${afterSize} bytes)`;
   }).join("\n");
+  const parts: string[] = [header];
+  let resultBytes = Buffer.byteLength(header);
   for (const { before, after, local } of plans) {
-    if (Buffer.byteLength(result) >= limit) break;
+    if (resultBytes >= limit) break;
     const diff = (before?.length ?? 0) + (after?.length ?? 0) <= 262144
       ? createTwoFilesPatch(before === undefined ? "/dev/null" : "a/" + local,
           after === undefined ? "/dev/null" : "b/" + local, before ?? "", after ?? "", "", "",
           { context: 2, maxEditLength: 1000, timeout: 30 })
       : undefined;
-    result += "\n" + (diff ?? `[large diff omitted for ${local}]`);
+    const chunk = diff ?? `[large diff omitted for ${local}]`;
+    parts.push(chunk);
+    resultBytes += 1 + Buffer.byteLength(chunk);
   }
-  return bounded(result, limit);
+  return bounded(parts.join("\n"), limit);
 }
 
 export async function changeFiles(input: Change | string, ctx: FileContext) {
@@ -91,26 +102,29 @@ export async function changeFiles(input: Change | string, ctx: FileContext) {
   const applied: string[] = [];
   try {
     // Stage all replacements first. Only publish a new name if it still doesn't exist.
-    for (const plan of plans) {
+    await Promise.all(plans.map(async (plan) => {
       ctx.signal.throwIfAborted();
-      if (plan.after === undefined) continue;
+      if (plan.afterBytes === undefined) return;
       await resolvePath(ctx, plan.path);
       await mkdir(dirname(plan.path), { recursive: true });
       const temp = join(dirname(plan.path), ".windline-" + crypto.randomUUID());
       const file = await open(temp, "wx", 0o600);
       plan.temp = temp;
       try {
-        await file.writeFile(plan.after);
+        await file.writeFile(plan.afterBytes);
         if (plan.mode !== undefined) await file.chmod(plan.mode);
       } finally {
         await file.close();
       }
-    }
+    }));
     for (const plan of plans) {
       await resolvePath(ctx, plan.path);
       if (plan.before !== undefined) {
         const current = await readBytes(plan.path, ctx);
-        if (decodeText(current.bytes) !== plan.before || (current.info.mode & 0o777) !== plan.mode) {
+        const sameText = plan.beforeBytes !== undefined && current.bytes.equals(plan.beforeBytes)
+          ? true
+          : decodeText(current.bytes) === plan.before;
+        if (!sameText || (current.info.mode & 0o777) !== plan.mode) {
           throw new Error(`${plan.local} changed during the operation. Read it again.`);
         }
       }

@@ -77,19 +77,20 @@ function readTextLines(text: string): TextLine[] {
   if (text === "") return [];
   const lines: TextLine[] = [];
   let start = 0;
-  for (let index = 0; index < text.length; index++) {
-    if (text[index] !== "\n") continue;
+  while (start < text.length) {
+    const index = text.indexOf("\n", start);
+    if (index < 0) {
+      if (lines.length === MAX_LINES) throw new Error("Patch target exceeds 200,000 lines.");
+      lines.push({ value: text.slice(start), ending: "" });
+      break;
+    }
     if (lines.length === MAX_LINES) throw new Error("Patch target exceeds 200,000 lines.");
-    const hadCarriageReturn = index > start && text[index - 1] === "\r";
+    const hadCarriageReturn = index > start && text.charCodeAt(index - 1) === 13;
     lines.push({
       value: text.slice(start, hadCarriageReturn ? index - 1 : index),
       ending: hadCarriageReturn ? "\r\n" : "\n",
     });
     start = index + 1;
-  }
-  if (start < text.length) {
-    if (lines.length === MAX_LINES) throw new Error("Patch target exceeds 200,000 lines.");
-    lines.push({ value: text.slice(start), ending: "" });
   }
   return lines;
 }
@@ -160,16 +161,33 @@ function applyHunks(original: string, hunks: Hunk[], patchEnding: string): strin
     const rewriteCost = lines.length + replacement.length;
     if (rewriteCost > budget.remaining) throw new Error("Patch matching work limit exceeded.");
     budget.remaining -= rewriteCost;
-    lines = lines.slice(0, position).concat(replacement, lines.slice(position + hunk.before.length));
+    const delta = replacement.length - hunk.before.length;
+    if (delta === 0) {
+      for (let i = 0; i < replacement.length; i++) lines[position + i] = replacement[i]!;
+    } else if (replacement.length <= 10_000) {
+      lines.splice(position, hunk.before.length, ...replacement);
+    } else {
+      const next = new Array<TextLine>(lines.length + delta);
+      for (let i = 0; i < position; i++) next[i] = lines[i]!;
+      for (let i = 0; i < replacement.length; i++) next[position + i] = replacement[i]!;
+      const tailStart = position + hunk.before.length;
+      const destTail = position + replacement.length;
+      for (let i = tailStart; i < lines.length; i++) next[destTail + (i - tailStart)] = lines[i]!;
+      lines = next;
+    }
   }
 
   if (lines.length === 0) return "";
-  return lines.map((line, index) => {
-    const lineEnding = index === lines.length - 1
+  const out = new Array<string>(lines.length);
+  const lastIndex = lines.length - 1;
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!;
+    const lineEnding = index === lastIndex
       ? hadFinalNewline ? (line.ending || ending) : ""
       : line.ending || ending;
-    return line.value + lineEnding;
-  }).join("");
+    out[index] = line.value + lineEnding;
+  }
+  return out.join("");
 }
 
 export function parsePatch(patch: string): PatchChange[] {
