@@ -1,4 +1,5 @@
 import type { PluginDefinition, ToolsScopeProvider } from "@windline/sdk";
+import { run } from "./cli";
 import { validateConfig, workspaceIsolationFallback } from "./config";
 import { tools } from "./provider";
 
@@ -23,6 +24,7 @@ function bind<T extends object>(
 }
 
 export default {
+  run,
   config: {
     validate: validateConfig,
     describe({ values }) {

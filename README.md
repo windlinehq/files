@@ -1,6 +1,6 @@
 # @windline/files
 
-Windline Files provides `tools@1` for working with local project files. It depends on the published `@windline/sdk` 0.6.0 package.
+Windline Files provides `tools@1` for working with local project files. It depends on the published `@windline/sdk` 0.7.1 package.
 
 ## Install
 
@@ -16,6 +16,12 @@ bun ../core/bin/windline.ts config validate
 Set `workspaceIsolation = true` under `[windline-files]` in `config.toml` to confine all eight tools to the supplied project directory. Changes apply after Core commits the configuration. Relative paths start at the project root. With isolation off, calls without a project use Windline’s working directory, and absolute or parent paths can access files outside the project. Both modes reject symbolic links and refuse to modify Git metadata under `.git`.
 
 Install only with trusted plugins and workspaces. Agent handles tool approvals. Files does not enforce permissions for individual paths. A direct caller can choose a workspace, and another process can change paths between checks. Use OS isolation for untrusted work. File contents and diffs may appear in the session transcript.
+
+## Guided setup
+
+Run `windline plugin files setup` in a terminal, or choose **setup** from `windline plugin files`. The menu shows the effective workspace isolation setting, including the fallback for older installations. Choose where tools may access paths, how many lines `read` returns by default, and the maximum text output in bytes. Files can read and write outside the workspace if you explicitly choose to allow it and confirm the preview.
+
+Core applies these defaults to future calls. Run `windline config validate` to check the saved file. For usage, run `windline plugin files setup --help`.
 
 ## Tools
 
